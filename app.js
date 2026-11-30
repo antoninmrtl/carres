@@ -1,0 +1,1224 @@
+// Carrés — habitudes en grille + repas photo → kcal
+// Toutes les données restent dans le localStorage de l'appareil.
+
+const COLORS = ["#16a34a", "#2563eb", "#7c3aed", "#ea580c", "#db2777", "#0d9488"];
+const STORE_KEY = "carres-v1";
+const MODEL = "claude-opus-5-5";
+
+// ---------- état ----------
+const state = load();
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (s) return { habits: [], meals: [], favorites: [], settings: {}, ...s };
+  } catch {}
+  return {
+    habits: [{ id: uid(), name: "Boire 1,5 L d'eau", color: COLORS[1], done: {} }],
+    meals: [],
+    favorites: [],
+    settings: { apiKey: "", kcalGoal: 2200 },
+  };
+}
+window.addEventListener("storage", (e) => {
+  if (e.key !== STORE_KEY || !e.newValue) return;
+  try { Object.assign(state, load()); render(); } catch {}
+});
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  catch { toast("Stockage plein : exporte puis supprime de vieux repas"); }
+}
+function uid() { return Math.random().toString(36).slice(2, 10); }
+
+// ---------- dates ----------
+const pad = (n) => String(n).padStart(2, "0");
+const key = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => key(new Date());
+function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+
+// Grille façon GitHub : colonnes = semaines (lundi en haut), la plus récente à droite.
+function gridDays(weeks) {
+  const now = new Date(); now.setHours(12, 0, 0, 0);
+  const dow = (now.getDay() + 6) % 7; // 0 = lundi
+  const start = addDays(now, -dow - (weeks - 1) * 7);
+  const days = [];
+  for (let i = 0; i < weeks * 7; i++) {
+    const d = addDays(start, i);
+    days.push({ key: key(d), future: d > now });
+  }
+  return days;
+}
+function weeksThatFit(el) {
+  const w = el.clientWidth || 320;
+  return Math.max(10, Math.min(26, Math.floor((w + 3) / 16)));
+}
+
+// ---------- UI utilitaires ----------
+const $ = (s) => document.querySelector(s);
+// Icônes Lucide : <i data-lucide="nom"> est remplacé par le SVG au rendu.
+const ic = (name, cls = "") => `<i data-lucide="${name}"${cls ? ` class="${cls}"` : ""}></i>`;
+function icons() { window.lucide?.createIcons(); }
+
+function toast(msg, icon = "check", undo = null) {
+  const t = $("#toast");
+  t.innerHTML = ic(icon) + `<span>${esc(msg)}</span>` + (undo ? `<button class="undo" type="button">Annuler</button>` : "");
+  icons(); t.classList.add("show"); t.classList.toggle("has-undo", !!undo);
+  if (undo) t.querySelector(".undo").onclick = () => { undo(); t.classList.remove("show"); };
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), undo ? 5000 : 2200);
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// ---------- onglets ----------
+document.querySelectorAll("nav button").forEach((b) =>
+  b.addEventListener("click", () => {
+    if (!closeAnalysisIfOpen()) return;
+    document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
+    ["habits", "food", "settings"].forEach((t) => $(`#tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab));
+    document.documentElement.dataset.tab = b.dataset.tab; // teinte du haut propre à chaque onglet (style Apple)
+    window.scrollTo(0, 0);
+    render();
+  })
+);
+
+// ---------- HABITUDES ----------
+// Règle de série, en une phrase : un jour manqué par semaine ne casse pas la série ; deux jours de suite, si.
+const GRACE_GAP = 6; // au moins 6 jours faits entre deux jours « pardonnés »
+function streakInfo(done) {
+  const now = new Date();
+  let d = done[key(now)] ? now : addDays(now, -1); // aujourd'hui n'est pas fini : il ne casse rien
+  let n = 0, lastGapAt = null, atRisk = false;
+  for (let guard = 0; guard < 5000; guard++) {
+    if (done[key(d)]) { n++; d = addDays(d, -1); continue; }
+    const prevDone = done[key(addDays(d, -1))];
+    if (prevDone && (lastGapAt === null || n - lastGapAt >= GRACE_GAP)) {
+      if (n === 0) atRisk = true;           // c'est hier qui manque : coche aujourd'hui pour garder la série
+      lastGapAt = n; d = addDays(d, -1); continue;
+    }
+    break;
+  }
+  return { n, atRisk: atRisk && n > 0 };
+}
+function recordOf(done, current) {
+  const keys = Object.keys(done).sort();
+  let best = current;
+  if (!keys.length) return best;
+  let d = new Date(keys[0] + "T12:00"), cur = 0, sinceGap = Infinity;
+  const t = today();
+  while (key(d) <= t) {
+    const k = key(d);
+    if (done[k]) { cur++; sinceGap++; best = Math.max(best, cur); }
+    else if (k !== t) {
+      if (cur > 0 && done[key(addDays(d, 1))] && sinceGap >= GRACE_GAP) sinceGap = 0; // jour pardonné
+      else { cur = 0; sinceGap = Infinity; }
+    }
+    d = addDays(d, 1);
+  }
+  return best;
+}
+const frDay = (k) => new Date(k + "T12:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+const MILESTONES = [3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365];
+
+// Habitude automatique : cochée les jours où au moins un repas est noté (rien à stocker)
+const MEAL_HABIT = { id: "auto-meals", name: "Noter mes repas", color: "#ea580c", auto: true };
+function mealHabitOn() { return state.settings.mealHabit !== false; }
+function allHabits() {
+  if (!mealHabitOn()) return state.habits;
+  const done = {};
+  for (const m of state.meals) done[m.day] = 1;
+  return [...state.habits, { ...MEAL_HABIT, done }];
+}
+
+// État d'affichage (non sauvegardé) : rattrapage fait, semaine ouverte, carte dépliée
+const ui = { caught: new Set(), week: new Set(), open: new Set() };
+const findHabit = (id) => state.habits.find((x) => x.id === id); // toujours l'objet à jour (un autre onglet peut avoir rechargé les données)
+
+// Anneau de progression du jour (remplace le badge « x / N »), animé
+function renderDayRing(done, total) {
+  const box = $("#day-ring");
+  box.classList.toggle("hidden", !total);
+  if (!total) return;
+  const C = 2 * Math.PI * 18, full = done === total;
+  if (!box.querySelector("svg.ring-svg")) box.innerHTML = `<svg class="ring-svg" viewBox="0 0 44 44" width="44" height="44" aria-hidden="true">
+      <circle cx="22" cy="22" r="18" fill="none" stroke="var(--empty)" stroke-width="5"/>
+      <circle class="ring-arc" cx="22" cy="22" r="18" fill="none" stroke-width="5" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C}" transform="rotate(-90 22 22)"/>
+    </svg><span></span>`;
+  const arc = box.querySelector(".ring-arc");
+  requestAnimationFrame(() => { arc.style.strokeDashoffset = C * (1 - done / total); arc.style.stroke = full ? "#16a34a" : "var(--sys-blue, #2563eb)"; });
+  box.querySelector("span").innerHTML = full ? ic("check") : `${done}/${total}`;
+  box.setAttribute("aria-label", `${done} sur ${total} habitudes faites aujourd'hui`);
+}
+
+function renderHabits(popKey) {
+  const keepY = window.scrollY;
+  const focusEl = document.activeElement;
+  const focusId = focusEl?.closest?.(".habit-card")?.dataset.id;
+  const focusSel = focusEl?.classList?.contains("check") ? ".check" : focusEl?.classList?.contains("sq") ? ".grid .sq[tabindex='0']" : null;
+  const list = $("#habit-list");
+  const t = today(), y = key(addDays(new Date(), -1));
+  const habits = allHabits();
+  const doneToday = habits.filter((h) => h.done[t]).length;
+  const label = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  $("#today-label").textContent = label.charAt(0).toUpperCase() + label.slice(1);
+  renderDayRing(doneToday, habits.length);
+  const remaining = habits.length - doneToday;
+  $("#habit-left").textContent = remaining === 1 ? "Plus qu'une !" : remaining ? `${remaining} à faire` : "Journée complète";
+  $("#check-all").classList.toggle("hidden", state.habits.filter((h) => !h.done[t]).length < 2);
+  // Vue liste compacte : choisie par l'utilisateur, sinon automatique à partir de 5 habitudes
+  const compact = state.settings.habitView ? state.settings.habitView === "list" : habits.length >= 5;
+  if (compact && !state.settings.habitView && !state.settings.listHint) {
+    state.settings.listHint = true; save();
+    setTimeout(() => toast("Vue liste activée pour voir toutes tes habitudes · « Grilles » pour revenir", "rows-3"), 400);
+  }
+  $("#view-toggle").innerHTML = ic(compact ? "layout-grid" : "rows-3") + (compact ? "Grilles" : "Liste");
+  $("#view-toggle").setAttribute("aria-label", compact ? "Afficher les grandes grilles" : "Afficher en liste compacte");
+  $("#habit-bar").classList.toggle("hidden", !habits.length);
+  $("#streak-rule").classList.toggle("hidden", !habits.length);
+  list.innerHTML = habits.length ? "" : `<div class="card empty">Ajoute ta première habitude pour commencer à remplir des carrés.</div>`;
+  // Les séries « à sauver aujourd'hui » passent en tête ; sinon l'ordre choisi dans Réglages
+  const ordered = habits.map((x, i) => ({ x, i, risk: !x.done[t] && streakInfo(x.done).atRisk })).sort((p, q) => (q.risk - p.risk) || (p.i - q.i)).map((o) => o.x);
+  for (const h of ordered) {
+    const card = document.createElement("div");
+    card.dataset.id = h.id;
+    const expanded = !compact || ui.open.has(h.id);
+    card.className = "card habit-card" + (compact ? " compact" : "");
+    const { n, atRisk } = streakInfo(h.done);
+    const rec = recordOf(h.done, n);
+    const total = Object.keys(h.done).length;
+    const jours = (k) => `<b>${k}</b>&nbsp;jour${k > 1 ? "s" : ""}`;
+    let meta;
+    if (atRisk) meta = `<span class="at-risk">${ic("flame")}${jours(n)} · à sauver aujourd'hui</span>`;
+    else if (n) meta = `${ic("flame")}${jours(n)} d'affilée${rec > n ? ` · record ${rec}` : n >= 7 ? " · ton record" : ""}`;
+    else if (rec >= 3) meta = `<span class="restart">${ic("rotate-ccw")}Reprends · record : ${rec}&nbsp;jours</span>`;
+    else meta = `Commence ta série aujourd'hui${total ? ` · ${total} carré${total > 1 ? "s" : ""}` : ""}`;
+    // Rattrapage : « J'ai fait hier » si la série est à sauver (reste affiché « Hier coché » après, sans saut) ;
+    // sinon « Rattraper un jour » s'il manque des jours dans la semaine écoulée
+    let pill = "";
+    if (!h.auto && total) {
+      if (atRisk || ui.caught.has(h.id)) pill = h.done[y]
+        ? `<button class="pill catch-up done" type="button" aria-pressed="true">${ic("check")}Hier coché</button>`
+        : `<button class="pill catch-up" type="button">${ic("undo-2")}J'ai fait hier</button>`;
+      else if (ui.week.has(h.id) || (!n && [1, 2, 3, 4, 5, 6].some((i) => h.done[key(addDays(new Date(), -i))]))) // série cassée mais faite cette semaine
+        pill = `<button class="pill week-btn" type="button" aria-expanded="${ui.week.has(h.id)}">${ic(ui.week.has(h.id) ? "chevron-up" : "calendar-days")}${ui.week.has(h.id) ? "Fermer" : "Rattraper un jour"}</button>`;
+    }
+    const week = ui.week.has(h.id) && !h.auto ? `<div class="week" role="group" aria-label="Les 7 derniers jours">${[6, 5, 4, 3, 2, 1, 0].map((i) => {
+      const d = addDays(new Date(), -i), k = key(d), on = !!h.done[k];
+      return `<button type="button" class="wday" data-k="${k}" aria-pressed="${on}" aria-label="${frDay(k)}" style="${on ? `background:${h.color};color:#fff` : ""}"><span>${d.toLocaleDateString("fr-FR", { weekday: "short" }).replace(".", "")}</span><b>${d.getDate()}</b></button>`;
+    }).join("")}</div>` : "";
+    const btn = h.auto
+      ? `<button class="check auto ${h.done[t] ? "on" : ""}" style="${h.done[t] ? `background:${h.color}` : ""}" aria-label="Ajouter un repas">${ic(h.done[t] ? "check" : "utensils")}</button>`
+      : `<button class="check ${h.done[t] ? "on" : ""}" style="${h.done[t] ? `background:${h.color}` : ""}" aria-label="${esc(h.name)} : fait aujourd'hui" aria-pressed="${!!h.done[t]}">${ic("check")}</button>`;
+    card.innerHTML = `
+      <div class="row">
+        <div class="grow">
+          <div class="name">${esc(h.name)}${h.auto ? '<span class="auto-tag">auto</span>' : ""}</div>
+          <div class="meta">${meta}</div>
+          ${pill}
+        </div>
+        ${compact ? `<button class="btn btn-ghost btn-icon expand" type="button" aria-expanded="${expanded}" aria-label="${expanded ? "Replier" : "Déplier"} l'historique de ${esc(h.name)}">${ic("chevron-down")}</button>` : ""}
+        ${btn}
+      </div>
+      ${week}
+      <div class="grid${expanded ? "" : " mini"}" role="group" aria-label="Historique de ${esc(h.name)}"></div>`;
+    list.appendChild(card);
+    const grid = card.querySelector(".grid");
+    const days = expanded ? gridDays(weeksThatFit(grid)) : [...Array(14)].map((_, i) => ({ key: key(addDays(new Date(), i - 13)), future: false }));
+    let lastSq = null;
+    for (const d of days) {
+      const sq = document.createElement("div");
+      sq.className = "sq";
+      if (d.future) { sq.style.visibility = "hidden"; grid.appendChild(sq); continue; }
+      if (h.done[d.key]) sq.style.background = h.color;
+      if (d.key === t) sq.classList.add("today");
+      if (d.key === t && popKey === h.id) sq.classList.add("pop");
+      sq.setAttribute("role", "button"); sq.tabIndex = -1;
+      sq.setAttribute("aria-label", `${frDay(d.key)} : ${h.done[d.key] ? "fait" : "pas fait"}`);
+      sq.setAttribute("aria-pressed", String(!!h.done[d.key]));
+      const act = () => h.auto ? toast(`${frDay(d.key)} : ${h.done[d.key] ? "repas notés" : "aucun repas noté"}`, "utensils") : toggle(h.id, d.key);
+      sq.addEventListener("click", (e) => { e.stopPropagation(); act(); });
+      sq.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); } });
+      grid.appendChild(sq); lastSq = sq;
+    }
+    if (lastSq) lastSq.tabIndex = 0; // la grille est atteignable au clavier / avec VoiceOver
+    grid.scrollLeft = grid.scrollWidth;
+    // Actions
+    if (h.auto) card.querySelector(".check").addEventListener("click", (e) => { e.stopPropagation(); closeAnalysisIfOpen(); $('nav button[data-tab="food"]').click(); $("#manual-btn").click(); });
+    else card.querySelector(".check").addEventListener("click", (e) => { e.stopPropagation(); toggle(h.id, t); });
+    card.querySelector(".catch-up")?.addEventListener("click", (e) => { e.stopPropagation(); ui.caught.add(h.id); toggle(h.id, y); });
+    card.querySelector(".week-btn")?.addEventListener("click", (e) => { e.stopPropagation(); ui.week.has(h.id) ? ui.week.delete(h.id) : ui.week.add(h.id); renderHabits(); });
+    card.querySelectorAll(".wday").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); toggle(h.id, b.dataset.k); }));
+    // Vue liste : toucher la carte (ou le chevron) déplie / replie sa grande grille
+    const flip = () => { ui.open.has(h.id) ? ui.open.delete(h.id) : ui.open.add(h.id); renderHabits(); };
+    card.querySelector(".expand")?.addEventListener("click", (e) => { e.stopPropagation(); flip(); });
+    if (compact) card.addEventListener("click", (e) => { if (!e.target.closest("button") && !e.target.classList.contains("sq")) flip(); });
+  }
+  icons();
+  if (keepY) window.scrollTo(0, keepY);
+  if (focusId && focusSel) list.querySelector(`.habit-card[data-id="${focusId}"] ${focusSel}`)?.focus({ preventScroll: true });
+}
+function celebrateIfPerfect(undo = null) {
+  const t = today();
+  const habits = allHabits();
+  if (habits.length && habits.every((x) => x.done[t])) {
+    toast("Toutes les habitudes du jour sont faites", "party-popper", undo);
+    // Confettis discrets (github.com/catdad/canvas-confetti, licence ISC)
+    window.confetti?.({ particleCount: 90, spread: 70, origin: { y: 0.75 }, colors: habits.map((x) => x.color), disableForReducedMotion: true });
+    return true;
+  }
+  return false;
+}
+function toggle(id, k) {
+  const h = findHabit(id);
+  if (!h) return;
+  const before = streakInfo(h.done), recBefore = recordOf(h.done, before.n);
+  const was = !!h.done[k];
+  if (was) delete h.done[k];
+  else { h.done[k] = 1; navigator.vibrate?.(15); }
+  save();
+  renderHabits(!was && k === today() ? id : null);
+  const undo = () => { const x = findHabit(id); if (!x) return; if (was) x.done[k] = 1; else delete x.done[k]; save(); renderHabits(); };
+  if (!was && k === today() && celebrateIfPerfect(undo)) return;
+  // Petite récompense aux étapes clés (3, 7, 14, 30… jours) et au nouveau record — pas à chaque coche
+  if (!was) {
+    const after = streakInfo(h.done).n;
+    const newRecord = after > recBefore && recBefore >= 3;
+    const milestone = MILESTONES.includes(after);
+    if (after > before.n && (newRecord || milestone)) {
+      const when = k === today() ? "" : k === key(addDays(new Date(), -1)) ? "hier coché · " : `${frDay(k)} coché · `;
+      const msg = milestone && newRecord ? `${after} jours d'affilée, nouveau record !` : newRecord ? `nouveau record : ${after} jours !` : `${after} jours d'affilée !`;
+      toast(`${h.name} · ${when}${msg}`, newRecord ? "trophy" : "flame", undo);
+      if (k === today()) window.confetti?.({ particleCount: 45, spread: 55, origin: { y: 0.6 }, colors: [h.color], disableForReducedMotion: true });
+      return;
+    }
+  }
+  // Rattrapage ou décochage : on dit quel jour, avec « Annuler »
+  if (k !== today() || was) {
+    const when = k === today() ? "aujourd'hui" : k === key(addDays(new Date(), -1)) ? "hier" : frDay(k);
+    toast(`${h.name} : ${when} ${was ? "décoché" : "coché"}`, was ? "x" : "check", undo);
+  }
+}
+$("#check-all").onclick = () => {
+  const t = today();
+  const ids = state.habits.filter((h) => !h.done[t]).map((h) => h.id);
+  for (const id of ids) findHabit(id).done[t] = 1;
+  save(); renderHabits();
+  navigator.vibrate?.(20);
+  const undo = () => { for (const id of ids) { const x = findHabit(id); if (x) delete x.done[t]; } save(); renderHabits(); };
+  if (!celebrateIfPerfect(undo)) toast(`${ids.length} habitudes cochées`, "check-check", undo);
+};
+$("#view-toggle").onclick = () => {
+  const compactNow = state.settings.habitView ? state.settings.habitView === "list" : allHabits().length >= 5;
+  state.settings.habitView = compactNow ? "grid" : "list";
+  ui.open.clear(); save(); renderHabits();
+};
+
+const COLOR_NAMES = ["Vert", "Bleu", "Violet", "Orange", "Rose", "Turquoise"];
+let pickedColor = COLORS[0];
+function renderSwatches() {
+  const box = $("#swatches"); box.innerHTML = "";
+  COLORS.forEach((c) => {
+    const s = document.createElement("button");
+    s.type = "button"; s.className = "swatch"; s.style.border = "0";
+    s.style.background = c;
+    s.setAttribute("aria-label", COLOR_NAMES[COLORS.indexOf(c)] || "Couleur");
+    s.setAttribute("aria-pressed", String(c === pickedColor));
+    s.innerHTML = c === pickedColor ? ic("check") : "";
+    s.onclick = () => { pickedColor = c; renderSwatches(); };
+    box.appendChild(s);
+  });
+  icons();
+}
+$("#add-habit-btn").onclick = () => {
+  pickedColor = COLORS[state.habits.length % COLORS.length];
+  renderSwatches();
+  $("#habit-form").classList.remove("hidden");
+  $("#add-habit-btn").classList.add("hidden");
+  $("#habit-name").focus();
+  $("#habit-form").scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+};
+$("#habit-cancel").onclick = closeHabitForm;
+function closeHabitForm() {
+  $("#habit-form").classList.add("hidden");
+  $("#add-habit-btn").classList.remove("hidden");
+  $("#habit-name").value = "";
+  $("#habit-err")?.classList.add("hidden"); $("#habit-name").removeAttribute("aria-invalid");
+}
+$("#habit-save").onclick = () => {
+  const name = $("#habit-name").value.trim();
+  if (!name) {
+    let err = $("#habit-err");
+    if (!err) {
+      err = document.createElement("div"); err.id = "habit-err"; err.className = "field-err"; err.setAttribute("role", "alert");
+      err.textContent = "Donne un nom à ton habitude."; $("#habit-name").after(err);
+    }
+    err.classList.remove("hidden"); $("#habit-name").setAttribute("aria-invalid", "true");
+    return $("#habit-name").focus();
+  }
+  $("#habit-err")?.classList.add("hidden"); $("#habit-name").removeAttribute("aria-invalid");
+  state.habits.push({ id: uid(), name, color: pickedColor, done: {} });
+  save(); closeHabitForm(); renderHabits();
+};
+$("#habit-name").addEventListener("input", () => { $("#habit-err")?.classList.add("hidden"); $("#habit-name").removeAttribute("aria-invalid"); });
+$("#habit-name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#habit-save").click(); });
+
+// ---------- REPAS ----------
+function kcalByDay() {
+  const m = {};
+  for (const meal of state.meals) m[meal.day] = (m[meal.day] || 0) + meal.kcal;
+  return m;
+}
+function mealsByDay() {
+  const m = {};
+  for (const meal of state.meals) m[meal.day] = (m[meal.day] || 0) + 1;
+  return m;
+}
+// Couleur d'un jour : rien noté = vide ; au-dessus de l'objectif = orange ;
+// au moins 2 repas OU la moitié de l'objectif = vert ; sinon vert pâle (journée incomplète)
+function dayColor(kcal, nMeals, goal) {
+  if (!nMeals) return null;
+  if (kcal > goal) return "#ff9f0a";
+  if (kcal >= goal * 0.7) return "#16a34a";
+  return "#9be9a8";
+}
+// Série de jours avec au moins un repas noté (la série d'hier compte encore aujourd'hui)
+function notedStreak(counts) {
+  let n = 0, d = new Date();
+  if (!counts[key(d)]) d = addDays(d, -1);
+  while (counts[key(d)]) { n++; d = addDays(d, -1); }
+  return n;
+}
+function renderFood() {
+  const goal = Number(state.settings.kcalGoal) || 2200;
+  const byDay = kcalByDay();
+  const t = today();
+  const k = byDay[t] || 0;
+  $("#kcal-today").textContent = k;
+  $("#kcal-goal-label").textContent = `/ ${goal} kcal`;
+  const pct = Math.min(100, (k / goal) * 100);
+  $("#kcal-bar").style.width = pct + "%";
+  // Anneau d'activité : un tour = objectif atteint
+  const C = 2 * Math.PI * 50;
+  $("#ring-val").style.strokeDashoffset = C * (1 - Math.min(1, k / goal));
+  $("#ring-num").textContent = k;
+  $("#ring-sub").textContent = `/ ${goal} kcal`;
+  $("#kcal-bar").style.background = k > goal ? "#ff9f0a" : "var(--accent)";
+  const counts = mealsByDay();
+  const st = notedStreak(counts);
+  $("#day-streak").innerHTML = st
+    ? `${ic("flame")}<b style="color:var(--fg)">${st}</b>&nbsp;jour${st > 1 ? "s" : ""} noté${st > 1 ? "s" : ""} d'affilée`
+    : "Note un repas pour lancer ta série";
+  const left = goal - k;
+  $("#food-sub").textContent = k === 0 ? "Photographie ton premier repas du jour." : left >= 0 ? `Encore ${left} kcal disponibles` : `${-left} kcal au-dessus de l'objectif`;
+
+  const grid = $("#kcal-grid"); grid.innerHTML = "";
+  for (const d of gridDays(weeksThatFit(grid))) {
+    const sq = document.createElement("div");
+    sq.className = "sq" + (d.key === t ? " today" : "");
+    if (d.future) { sq.style.visibility = "hidden"; grid.appendChild(sq); continue; }
+    const col = dayColor(byDay[d.key] || 0, counts[d.key] || 0, goal);
+    if (col) sq.style.background = col;
+    const label = new Date(d.key + "T12:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+    const n = counts[d.key] || 0;
+    sq.dataset.info = n ? `${label} · ${byDay[d.key]} kcal · ${n} repas` : `${label} · rien de noté`;
+    sq.setAttribute("role", "button"); sq.tabIndex = -1; sq.setAttribute("aria-label", sq.dataset.info);
+    grid.appendChild(sq);
+  }
+  grid.setAttribute("role", "group");
+  grid.setAttribute("aria-label", "Historique des repas : touche ou fais glisser le doigt sur un jour");
+  // Toucher un carré, ou glisser le doigt dessus : le jour est entouré et son résumé s'affiche
+  const pick = (el) => {
+    if (!el?.dataset?.info) return;
+    grid._sel?.classList.remove("sel"); el.classList.add("sel"); grid._sel = el;
+    $("#day-info").innerHTML = ic("calendar") + esc(el.dataset.info); icons();
+  };
+  // Le dernier jour est atteignable au clavier / avec VoiceOver
+  const days = grid.querySelectorAll(".sq[data-info]");
+  if (days.length) days[days.length - 1].tabIndex = 0;
+  grid.onpointerdown = (e) => { grid._drag = true; pick(e.target.closest(".sq")); };
+  grid.onpointermove = (e) => { if (grid._drag) pick(document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".sq")); };
+  grid.onpointerup = grid.onpointercancel = grid.onpointerleave = () => { grid._drag = false; };
+  grid.onkeydown = (e) => { if (e.key === "Enter") pick(e.target.closest(".sq")); };
+  grid.scrollLeft = grid.scrollWidth;
+
+  const list = $("#meal-list");
+  const todays = state.meals.filter((m) => m.day === t).sort((a, b) => b.at - a.at);
+  list.innerHTML = todays.length ? "" : `<div class="empty">Aucun repas enregistré aujourd'hui.</div>`;
+  for (const m of todays) {
+    const row = document.createElement("div");
+    row.className = "meal";
+    const time = new Date(m.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    row.innerHTML = `
+      ${m.thumb ? `<img class="thumb" src="${m.thumb}" alt="">` : `<div class="thumb">${ic("utensils")}</div>`}
+      <button type="button" class="grow meal-open" aria-label="Modifier ${esc(m.title)}, ${time}, ${m.kcal} kcal"><div class="name-row"><span class="name" style="font-size:15px">${esc(m.title)}</span><span class="kcal">${m.kcal}&nbsp;<span class="meta" style="display:inline">kcal</span></span></div>
+        <div class="meta">${m.type && m.type !== m.title ? esc(m.type) + " · " : ""}${time} · ${m.items.length} aliment${m.items.length > 1 ? "s" : ""}</div>
+        <div class="meta meal-items">${m.items.map((i) => esc(i.nom.split(/[,(]/)[0].trim())).join(", ")}</div></button>
+      <button class="btn btn-ghost btn-icon" aria-label="Supprimer ${esc(m.title)} de ${time}">${ic("trash-2")}</button>`;
+    row.addEventListener("click", (e) => { if (!e.target.closest(".btn-icon")) editMeal(m); });
+    row.querySelector(".btn-icon").onclick = () => {
+      const i = state.meals.indexOf(m);
+      state.meals.splice(i, 1); save(); renderFood();
+      toast("Repas supprimé", "trash-2", () => { state.meals.splice(i, 0, m); save(); renderFood(); });
+    };
+    list.appendChild(row);
+  }
+  icons();
+}
+
+// --- analyse photo ---
+let draft = null; // { items, thumb, title }
+
+function readImage(file, maxSide, quality) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const r = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL("image/jpeg", quality));
+    };
+    img.onerror = () => reject(new Error("Image illisible"));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+// Type de repas proposé selon l'heure
+const MEAL_TYPES = ["Petit-déjeuner", "Déjeuner", "Collation", "Dîner"];
+function setMealType(t) {
+  if (draft) draft.type = t;
+  document.querySelectorAll("#meal-type button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.type === t);
+    b.setAttribute("aria-pressed", String(b.dataset.type === t));
+  });
+}
+document.querySelectorAll("#meal-type button").forEach((b) => (b.onclick = () => setMealType(b.dataset.type)));
+function autoTitle(d = new Date()) {
+  const h = d.getHours() + d.getMinutes() / 60;
+  return h < 11 ? "Petit-déjeuner" : h < 15 ? "Déjeuner" : h < 18 ? "Collation" : "Dîner";
+}
+
+$("#photo-input").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const big = await readImage(file, 1024, 0.82);
+  const thumb = await readImage(file, 160, 0.7);
+  openAnalysis(big, "Analyse de la photo");
+  showDraft({ title: "", type: autoTitle(), items: [], thumb });
+  if (!state.settings.apiKey) {
+    setStatus(`<div class="err">${ic("key-round")}<span>Ajoute ta clé API dans Réglages pour l'estimation automatique. En attendant, cherche les aliments ci-dessous.</span></div>`);
+    return;
+  }
+  setStatus(`<div class="status">${ic("loader-circle", "spin")}Analyse de la photo…</div>`);
+  try {
+    const res = await estimateCalories(big.split(",")[1]);
+    if (!draft) return; // feuille fermée entre-temps
+    setStatus(`<div class="status">${ic("sparkles")}Estimation ${res.confiance === "elevee" ? "plutôt fiable" : res.confiance === "moyenne" ? "approximative" : "incertaine"}. Corrige si besoin.</div>`);
+    draft.title = res.titre || draft.title;
+    $("#meal-title").value = draft.title;
+    for (const a of res.aliments) draft.items.push({ nom: a.quantite ? `${a.nom} (${a.quantite})` : a.nom, kcal: a.kcal, g: parseGrams(a.quantite) });
+    renderItems();
+  } catch (err) {
+    console.error(err);
+    setStatus(`<div class="err">${ic("circle-alert")}<span>${esc(err.userMessage || "L'analyse a échoué. Vérifie ta connexion ou ta clé.")}</span></div>`);
+  }
+});
+function parseGrams(s) { const m = /(\d+(?:[.,]\d+)?)\s*g\b/i.exec(s || ""); return m ? Math.round(parseFloat(m[1].replace(",", "."))) : null; }
+
+// Rouvre un repas enregistré dans la même feuille ; l'enregistrement le remplace (même jour, même heure)
+function editMeal(m) {
+  const type = m.type || (MEAL_TYPES.includes(m.title) ? m.title : autoTitle(new Date(m.at)));
+  const title = m.title === type ? "" : m.title;
+  openAnalysis(null, "Modifier le repas");
+  setStatus("");
+  showDraft({ title, type, items: m.items.map((i) => ({ ...i })), thumb: m.thumb, editId: m.id });
+  draft.orig = JSON.stringify([title, type, m.items]);
+  renderResults();
+  $("#delete-meal").classList.remove("hidden");
+  $("#delete-meal").onclick = () => {
+    const i = state.meals.indexOf(m);
+    if (i < 0) return closeAnalysis(false);
+    state.meals.splice(i, 1); save(); closeAnalysis(false); renderFood();
+    toast("Repas supprimé", "trash-2", () => { state.meals.splice(i, 0, m); save(); renderFood(); });
+  };
+}
+
+$("#manual-btn").onclick = () => {
+  openAnalysis(null, "Nouveau repas");
+  setStatus("");
+  showDraft({ title: "", type: autoTitle(), items: [], thumb: null });
+  $("#food-q").focus();
+};
+
+function draftChanged() {
+  if (!draft) return false;
+  if (draft.editId) {
+    const items = draft.items.map(({ custom, ...i }) => i);
+    return JSON.stringify([$("#meal-title").value.trim(), draft.type, items]) !== draft.orig;
+  }
+  return draft.items.some((i) => i.nom.trim() || i.kcal);
+}
+// Ferme la feuille si elle est ouverte (en demandant si un repas serait perdu) ; renvoie false si l'utilisateur veut rester
+function closeAnalysisIfOpen() {
+  if ($("#analysis").classList.contains("hidden")) return true;
+  if (draftChanged() && !confirm(draft?.editId ? "Abandonner les modifications ?" : "Abandonner ce repas ? Les aliments ajoutés seront perdus.")) return false;
+  closeAnalysis(false);
+  return true;
+}
+function closeAnalysis(ask = true) {
+  if (ask && draftChanged() && !confirm(draft.editId ? "Abandonner les modifications ?" : "Abandonner ce repas ? Les aliments ajoutés seront perdus.")) return;
+  $("#analysis").classList.add("hidden"); $("#sheet-dim").classList.remove("show");
+  document.body.classList.remove("sheet-open");
+  draft = null; offAbort?.abort();
+}
+$("#sheet-dim").onclick = () => closeAnalysis();
+function openAnalysis(src, title) {
+  $("#sheet-title").textContent = title;
+  $("#analysis").classList.remove("hidden");
+  $("#sheet-dim").classList.add("show");
+  document.body.classList.add("sheet-open");
+  $("#analysis-body").classList.add("hidden");
+  const p = $("#preview");
+  if (src) { p.src = src; p.classList.remove("hidden"); } else p.classList.add("hidden");
+  $("#analysis").scrollTop = 0;
+  if (document.documentElement.dataset.theme !== "apple") $("#analysis").scrollIntoView({ behavior: "smooth", block: "start" });
+  loadFoods(); // charge la table Ciqual en arrière-plan
+}
+function setStatus(html) { $("#analysis-status").innerHTML = html; icons(); }
+function showDraft(d) {
+  draft = d;
+  $("#delete-meal").classList.add("hidden");
+  $("#meal-title").value = d.title || "";
+  setMealType(d.type || autoTitle());
+  $("#food-q").value = "";
+  $("#fav-toggle").checked = false;
+  closeQty();
+  renderItems();
+  renderResults();
+  $("#analysis-body").classList.remove("hidden");
+}
+
+// ---------- Base d'aliments (Ciqual) + produits (Open Food Facts) ----------
+let FOODS = null, foodsLoading = null;
+const norm = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/œ/g, "oe").replace(/æ/g, "ae");
+function loadFoods() {
+  if (FOODS || foodsLoading) return foodsLoading;
+  foodsLoading = fetch("aliments.json").then((r) => r.json()).then((d) => {
+    FOODS = d.aliments.map(([nom, gi, kcal, p, g, l]) => ({ nom, groupe: d.groupes[gi], k100: kcal, p, g, l, n: norm(nom) }));
+    if (draft && $("#food-q").value.trim()) renderResults();
+  }).catch(() => { foodsLoading = null; });
+  return foodsLoading;
+}
+const pluralCount = {};
+function searchFoods(q) {
+  if (!FOODS) return [];
+  const nq = norm(q).trim();
+  // Pluriels : « lentilles » doit trouver « Lentille… », « tomates » → « Tomate… »
+  // Chaque mot est cherché au singulier ; la forme exacte tapée garde un bonus (« pates » ≠ « pâté »)
+  const raw = nq.split(/[\s,']+/).filter(Boolean);
+  if (!raw.length) return [];
+  // Pluriel qui commence beaucoup de noms (« Pâtes … ») → on le garde ; sinon singulier (« haricots » → « Haricot vert »)
+  const toks = raw.map((t) => {
+    if (t.length <= 3 || !/[sx]$/.test(t)) return t;
+    const re = new RegExp(`^${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z]|$)`);
+    pluralCount[t] ??= FOODS.filter((f) => re.test(f.n)).length;
+    return pluralCount[t] >= 8 ? t : t.slice(0, -1);
+  });
+  const nqs = toks.join(" "); // requête au singulier, pour comparer le début des noms
+  const out = [];
+  for (const f of FOODS) {
+    if (!toks.every((t) => f.n.includes(t))) continue;
+    let s = 0;
+    const head = f.n.startsWith(nq) ? nq : f.n.startsWith(nqs) ? nqs : null;
+    if (head) s += head === nq ? 100 : 85;
+    for (const t of raw) if (f.n.includes(t)) s += 6; // forme exacte tapée
+    const first = f.n.split(/[\s,]/)[0];
+    if (toks.some((t) => first.startsWith(t))) s += 40;
+    for (const t of toks) if (new RegExp(`(^|[\\s,(])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(f.n)) s += 10;
+    if (/preemball/.test(f.n)) s -= 15;
+    for (const t of toks) if (new RegExp(`(^|[^a-z])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}s?([^a-z]|$)`).test(f.n)) s += 8; // mot entier : « lait » ≠ « laitue »
+    // Fruits et légumes de salade : on les mange surtout crus ; le reste surtout cuit (riz, pâtes…)
+    const rawFood = /^(tomate|concombre|carotte|salade|laitue|radis|poivron|avocat|pomme|poire|banane|fraise|orange|clementine|mandarine|raisin|kiwi|peche|nectarine|abricot|cerise|melon|pasteque|ananas|mangue|framboise|myrtille|citron|pamplemousse|endive|chou rouge|celeri)/.test(f.n);
+    if (rawFood) { if (/\b(cru|crue|crus|crues)\b/.test(f.n)) s += 12; }
+    else if (/\b(cuit|cuite|cuites|cuits)\b/.test(f.n)) s += 9;
+    else if (/\b(cru|crue|crus|crues)\b/.test(f.n)) {
+      // Féculents et légumineuses se mangent cuits : la version crue compterait ~2,5× trop de kcal
+      s += /^(riz|pates|semoule|quinoa|boulgour|ble|lentille|haricot|pois|flocon|polenta|nouille|vermicelle)/.test(f.n) ? -40 : 3;
+    }
+    if (head) {
+      const after = f.n.slice(head.length);
+      if (/^\s*[,(]/.test(after)) s += 30;                          // « pomme, chair… », « banane, chair… »
+      else if (/^ (de|d'|a |au |aux )/.test(after)) s -= 25;       // « pomme de terre », « pain au… »
+    }
+    // Formes sèches / en poudre : bien plus caloriques au gramme, jamais devant l'aliment normal
+    if (/\b(seche|seches|sec|deshydrate|en poudre|lyophilise)/.test(f.n) && !/\b(sec|seche|poudre|deshydrate)/.test(nq))
+      s -= /^(riz|pates|semoule|quinoa|boulgour|ble|lentille|haricot|pois|flocon|polenta|nouille|vermicelle)/.test(f.n) || /poudre|deshydrate|lyophilise/.test(f.n) ? 40 : 15;
+    if (/\b(puree|soupe|veloute|compote|jus|nectar|sirop)\b/.test(f.n) && !/(puree|soupe|veloute|compote|jus|nectar|sirop)/.test(nq)) s -= 20;
+    if (/(blanc|jaune) d'oeuf/.test(f.n) && !/blanc|jaune/.test(nq)) s -= 50; // l'œuf entier d'abord
+    if (/aliment moyen|par ex|courant|sans precision|standard/.test(f.n)) s += 14; // forme de référence (« Pâtes sèches, standard », « Tomate sans précision »)
+    // Préparations et conserves après l'aliment simple, sauf si on les cherche
+    const prep = /farci|en sauce|carbonara|bolognaise|cuisine|appertis|concentre|coulis|en conserve|pour bebe|garni|sandwich/;
+    const pm = f.n.match(prep);
+    if (pm && !nq.includes(pm[0])) s -= 30;
+    if (/sans precision|standard/.test(f.n)) s += 25;
+    if (/standard/.test(f.n)) s += 10; // « Pâtes sèches, standard » avant les pâtes fraîches // « Tomate sans précision, crue », « Pâtes sèches, standard, cuites »
+    if (/^oeuf/.test(f.n) && /\b(dur|poche|brouille|a la coque|au plat)\b/.test(f.n)) s += 15; // l'œuf comme on le mange
+    s -= f.n.length / 8;
+    out.push([s, f]);
+  }
+  return out.sort((a, b) => b[0] - a[0]).slice(0, 30).map((x) => x[1]);
+}
+
+let offAbort = null, offTimer = null, offResults = [], offState = "idle";
+function searchOFF(q) {
+  clearTimeout(offTimer); offAbort?.abort();
+  offResults = []; offState = q.length >= 3 ? "loading" : "idle";
+  if (offState === "idle") return;
+  offTimer = setTimeout(async () => {
+    offAbort = new AbortController();
+    try {
+      // Moteur de recherche d'Open Food Facts (search-a-licious) ; l'ancien /cgi/search.pl est souvent saturé (503)
+      const url = "https://search.openfoodfacts.org/search?page_size=20&langs=fr"
+        + "&fields=code,product_name,product_name_fr,brands,nutriments,serving_quantity&q="
+        + encodeURIComponent(`(${q}) AND nutriments.energy-kcal_100g:>0`);
+      const r = await fetch(url, { signal: offAbort.signal });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const j = await r.json();
+      const kcalOf = (n = {}) => n["energy-kcal_100g"] ?? (n["energy-kj_100g"] ?? n["energy_100g"]) / 4.184;
+      const brand = (b) => String(Array.isArray(b) ? b[0] || "" : (b || "").split(",")[0]).replace(/^[a-z]{2}:/, "").trim().replace(/^./, (c) => c.toUpperCase());
+      const seen = new Set();
+      offResults = (j.hits || []).map((p) => ({
+        nom: String(p.product_name_fr || p.product_name || "").trim().replace(/^./, (c) => c.toUpperCase()), marque: brand(p.brands),
+        k100: Math.round(kcalOf(p.nutriments)), portion: Math.round(Number(p.serving_quantity)) || null, off: true,
+      })).filter((p) => {
+        const k = norm(p.nom + "|" + p.marque);
+        if (!p.nom || !p.marque || (p.nom.match(/[a-zà-ÿ]/gi) || []).length < 3 || !(p.k100 > 0 && p.k100 <= 900) || seen.has(k)) return false;
+        seen.add(k); return true;
+      }).slice(0, 8);
+      offState = "done";
+    } catch (e) { if (e.name === "AbortError") return; offState = "error"; }
+    if (draft && $("#food-q").value.trim() === q) renderResults();
+  }, 600);
+}
+
+let showAllFoods = false;
+$("#food-q").addEventListener("input", () => {
+  const q = $("#food-q").value.trim();
+  showAllFoods = false;
+  searchOFF(q);
+  renderResults();
+});
+
+// Récents : derniers aliments choisis (avec kcal/100 g), sans doublon
+function recents() {
+  const seen = new Set(), out = [];
+  for (const m of [...state.meals].sort((a, b) => b.at - a.at)) for (const it of m.items) {
+    if (!it.k100 || seen.has(it.nom)) continue;
+    seen.add(it.nom); out.push(it);
+    if (out.length >= 8) return out;
+  }
+  return out;
+}
+
+function foodRow(label, meta, onPick, extra = "") {
+  const row = document.createElement("div");
+  row.className = "food-row";
+  row.setAttribute("role", "button"); row.tabIndex = 0;
+  row.innerHTML = `<div class="grow"><div class="nm">${label}</div><div class="meta">${meta}</div></div>${extra}<span class="add" aria-hidden="true">${ic("circle-plus")}</span>`;
+  row.setAttribute("aria-label", "Ajouter " + row.querySelector(".nm").textContent);
+  row.addEventListener("click", (e) => { if (!e.target.closest(".x")) onPick(); });
+  row.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === row) { e.preventDefault(); onPick(); } });
+  return row;
+}
+function section(box, icon, title) {
+  const h = document.createElement("div"); h.className = "res-title"; h.innerHTML = ic(icon) + title; box.appendChild(h);
+  const list = document.createElement("div"); box.appendChild(list); return list;
+}
+
+function renderResults() {
+  const box = $("#food-results"); box.innerHTML = "";
+  const q = $("#food-q").value.trim();
+  if (!q && draft?.editId) {
+    box.innerHTML = `<div class="res-empty">Cherche un aliment pour l'ajouter à ce repas.</div>`;
+    return;
+  }
+  if (!q) {
+    // Pas de recherche : favoris puis récents
+    if (state.favorites.length) {
+      const list = section(box, "star", "Mes repas favoris");
+      for (const f of state.favorites) {
+        const row = foodRow(esc(f.title), `${f.items.length} aliment${f.items.length > 1 ? "s" : ""} · ${f.kcal} kcal`, () => addFavorite(f),
+          `<button class="btn btn-ghost btn-icon x" aria-label="Retirer ${esc(f.title)} des favoris">${ic("x")}</button>`);
+        row.querySelector(".x").onclick = () => {
+          const i = state.favorites.indexOf(f);
+          state.favorites.splice(i, 1); save(); renderResults();
+          toast("Retiré des favoris", "star-off", () => { state.favorites.splice(i, 0, f); save(); renderResults(); });
+        };
+        list.appendChild(row);
+      }
+    }
+    const rm = recentMeals();
+    if (rm.length) {
+      const list = section(box, "repeat", "Refaire un repas");
+      for (const m of rm) {
+        const time = new Date(m.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+        list.appendChild(foodRow(esc(m.title), `${dayWord(m)} ${time} · ${m.items.length} aliment${m.items.length > 1 ? "s" : ""} · ${m.kcal} kcal`, () => addFavorite(m, "repeat")));
+      }
+    }
+    const rec = recents();
+    if (rec.length) {
+      const list = section(box, "history", "Aliments récents");
+      for (const it of rec) list.appendChild(foodRow(esc(it.nom), `${it.g} g · ${it.kcal} kcal`, () => openQty({ nom: it.nom, k100: it.k100, defaultG: it.g })));
+    }
+    if (!state.favorites.length && !rec.length && !rm.length)
+      box.innerHTML = `<div class="res-empty">Cherche par exemple « pâtes », « pomme » ou une marque. Tes favoris et tes aliments récents apparaîtront ici.</div>`;
+    icons(); return;
+  }
+
+  const foods = searchFoods(q);
+  const list = section(box, "leaf", "Aliments");
+  if (!FOODS) list.innerHTML = `<div class="res-empty">${ic("loader-circle", "spin")} Chargement de la liste…</div>`;
+  else if (!foods.length) list.innerHTML = `<div class="res-empty">Aucun aliment trouvé.</div>`;
+  const shown = showAllFoods ? foods : foods.slice(0, 6);
+  for (const f of shown) list.appendChild(foodRow(esc(f.nom), `${f.k100} kcal / 100 g`, () => openQty(f)));
+  if (foods.length > shown.length) {
+    const more = document.createElement("button");
+    more.className = "btn btn-ghost btn-sm"; more.style.paddingLeft = "0";
+    more.textContent = `Voir plus (${foods.length - shown.length})`;
+    more.onclick = () => { showAllFoods = true; renderResults(); };
+    box.appendChild(more);
+  }
+
+  const plist = section(box, "shopping-basket", "Produits de marque");
+  if (offState === "loading") plist.innerHTML = `<div class="res-empty">${ic("loader-circle", "spin")} Recherche sur Open Food Facts…</div>`;
+  else if (offState === "error") plist.innerHTML = `<div class="res-empty">Recherche indisponible (connexion ?).</div>`;
+  else if (offState === "done" && !offResults.length) plist.innerHTML = `<div class="res-empty">Aucun produit avec ses calories. Utilise la saisie libre en bas.</div>`;
+  else if (offState === "idle") plist.innerHTML = `<div class="res-empty">Tape au moins 3 lettres.</div>`;
+  for (const p of offResults) {
+    const flat = (x) => norm(x).replace(/[^a-z0-9]/g, "");
+    const showBrand = p.marque && flat(p.marque) !== flat(p.nom);
+    const label = esc(p.nom) + (showBrand ? ` <span class="meta" style="display:inline">· ${esc(p.marque)}</span>` : "");
+    plist.appendChild(foodRow(label, `${p.k100} kcal / 100 g${p.portion ? ` · portion ${p.portion} g` : ""}`,
+      () => openQty({ nom: showBrand ? `${p.nom} (${p.marque})` : p.nom, k100: p.k100, portion: p.portion })));
+  }
+  icons();
+}
+
+// ---------- Choix de la quantité ----------
+let qtyFood = null;
+function openQty(f) {
+  qtyFood = f;
+  const g0 = f.defaultG || f.portion || (f.k100 > 400 ? 10 : 100); // aliments gras (beurre, huile…) : 10 g par défaut
+  const chips = [...(f.portion ? [[`1 portion (${f.portion} g)`, f.portion]] : []), ...(f.k100 > 400 ? [5, 10, 20, 30, 50] : [50, 100, 125, 150, 200, 300]).map((g) => [`${g} g`, g])];
+  const p = $("#qty-panel");
+  p.innerHTML = `
+    <div class="row" style="align-items:flex-start">
+      <div class="grow"><div class="nm">${esc(f.nom)}</div><div class="meta">${f.k100} kcal / 100 g</div></div>
+      <button class="btn btn-ghost btn-icon" id="qty-close" aria-label="Fermer">${ic("x")}</button>
+    </div>
+    <div class="chips">${chips.map(([l, g]) => `<button class="chip" data-g="${g}">${l}</button>`).join("")}</div>
+    <div class="row">
+      <input type="number" inputmode="numeric" id="qty-g" value="${g0}" min="1" aria-label="Quantité en grammes"><span class="meta">g</span>
+      <div class="grow kcal" style="text-align:right;font-size:17px"><span id="qty-kcal"></span> kcal</div>
+      <button class="btn btn-primary btn-sm" id="qty-add">Ajouter</button>
+    </div>`;
+  p.classList.remove("hidden");
+  const gIn = $("#qty-g");
+  const upd = () => {
+    const g = Math.max(0, Number(gIn.value) || 0);
+    $("#qty-kcal").textContent = Math.round(f.k100 * g / 100);
+    p.querySelectorAll(".chip").forEach((c) => { const on = Number(c.dataset.g) === g; c.classList.toggle("on", on); c.setAttribute("aria-pressed", String(on)); });
+  };
+  gIn.oninput = upd; upd();
+  p.querySelectorAll(".chip").forEach((c) => (c.onclick = () => { gIn.value = c.dataset.g; upd(); }));
+  $("#qty-close").onclick = cancelQty;
+  $("#qty-add").onclick = () => {
+    const g = Math.round(Number(gIn.value) || 0);
+    if (!(g > 0)) { toast("Indique une quantité en grammes", "circle-alert"); return gIn.focus(); }
+    draft.items.push({ nom: f.nom, g, kcal: Math.round(f.k100 * g / 100), k100: f.k100 });
+    closeQty();
+    $("#food-q").value = ""; searchOFF(""); renderResults();
+    renderItems();
+    $("#food-q").focus(); // enchaîner l'aliment suivant sans retoucher le champ
+    navigator.vibrate?.(10);
+    toast(`Ajouté : ${f.nom.split(",")[0]}`, "plus");
+  };
+  icons();
+  p.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" });
+}
+function closeQty() { qtyFood = null; $("#qty-panel").classList.add("hidden"); $("#qty-panel").innerHTML = ""; }
+// Fermer le panneau avec × vide aussi la recherche (sinon la recherche suivante se colle à l'ancienne)
+function cancelQty() { closeQty(); $("#food-q").value = ""; searchOFF(""); renderResults(); }
+
+// Ajoute tous les aliments d'un favori ou d'un repas récent (une touche)
+function addFavorite(f, icon = "star") {
+  if (addFavorite.last === f && Date.now() - addFavorite.at < 1500) return; // double touche
+  addFavorite.last = f; addFavorite.at = Date.now();
+  const wasEmpty = !draft.items.length;
+  for (const it of f.items) draft.items.push({ ...it });
+  if (wasEmpty && !$("#meal-title").value.trim() && !MEAL_TYPES.includes(f.title)) $("#meal-title").value = f.title;
+  if (wasEmpty && f.type) setMealType(f.type);
+  renderItems();
+  toast(`Ajouté : ${f.title}`, icon);
+}
+// Les 3 derniers repas différents (hors celui qu'on modifie)
+function recentMeals() {
+  const seen = new Set(), out = [];
+  const favSigs = new Set(state.favorites.map((f) => f.items.map((i) => i.nom + i.kcal).join("|")));
+  for (const m of [...state.meals].sort((a, b) => b.at - a.at)) {
+    if (draft?.editId === m.id) continue;
+    const sig = m.items.map((i) => i.nom + i.kcal).join("|");
+    if (seen.has(sig) || favSigs.has(sig)) continue;
+    seen.add(sig); out.push(m);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+function dayWord(m) {
+  const d = m.day, t = today();
+  if (d === t) return "aujourd'hui";
+  if (d === key(addDays(new Date(), -1))) return "hier";
+  return new Date(d + "T12:00").toLocaleDateString("fr-FR", { weekday: "long" });
+}
+
+// ---------- Aliments du repas en cours ----------
+function renderItems() {
+  const box = $("#items"); box.innerHTML = "";
+  if (!draft.items.length) box.innerHTML = `<div class="res-empty">Aucun aliment pour l'instant.</div>`;
+  else box.innerHTML = `<div class="item item-head"><span>Aliment</span><span>g</span><span>kcal</span><span></span></div>`;
+  draft.items.forEach((it, i) => {
+    const row = document.createElement("div");
+    row.className = "item";
+    // Nom en texte lisible (2 lignes) ; champ modifiable seulement pour la saisie libre
+    const nameHtml = it.custom
+      ? `<input class="it-name" value="${esc(it.nom)}" placeholder="Aliment" aria-label="Nom de l'aliment">`
+      : `<div class="it-nm">${esc(it.nom)}</div>`;
+    row.innerHTML = `
+      ${nameHtml}
+      <input type="number" inputmode="numeric" class="it-g" value="${it.g || ""}" placeholder="–" min="0" ${it.k100 ? "" : "disabled"} aria-label="Grammes">
+      <input type="number" inputmode="numeric" class="it-k" value="${it.kcal || ""}" placeholder="0" min="0" aria-label="kcal">
+      <button class="btn btn-ghost btn-icon" aria-label="Retirer ${esc(it.nom || "cet aliment")}">${ic("x")}</button>`;
+    const nameIn = row.querySelector(".it-name"), gIn = row.querySelector(".it-g"), kcalIn = row.querySelector(".it-k");
+    if (nameIn) nameIn.oninput = () => { it.nom = nameIn.value; };
+    for (const el of [gIn, kcalIn]) el.addEventListener("focus", () => el.select());
+    gIn.oninput = () => { it.g = Math.max(0, Math.round(Number(gIn.value) || 0)); it.kcal = Math.round(it.k100 * it.g / 100); kcalIn.value = it.kcal; updateTotal(); };
+    kcalIn.oninput = () => {
+      it.kcal = Math.max(0, Math.round(Number(kcalIn.value) || 0));
+      if (Number(kcalIn.value) < 0) kcalIn.value = it.kcal || "";
+      updateTotal();
+    };
+    row.querySelector("button").onclick = () => { draft.items.splice(i, 1); renderItems(); };
+    box.appendChild(row);
+  });
+  updateTotal();
+  icons();
+}
+function updateTotal() { $("#analysis-total").textContent = draft.items.reduce((s, i) => s + (Number(i.kcal) || 0), 0); }
+$("#add-item").onclick = () => {
+  draft.items.push({ nom: "", kcal: 0, custom: true }); renderItems();
+  const ins = $("#items").querySelectorAll(".item"); ins[ins.length - 1]?.querySelector("input")?.focus();
+};
+$("#analysis-cancel").onclick = () => closeAnalysis();
+$("#analysis-save").onclick = () => {
+  const items = draft.items.filter((i) => i.nom.trim() || i.kcal).map(({ custom, ...i }) => ({ ...i, nom: i.nom.trim() || "Aliment", kcal: Number(i.kcal) || 0 }));
+  if (!items.length) return toast("Ajoute au moins un aliment", "circle-alert");
+  const kcal = items.reduce((s, i) => s + i.kcal, 0);
+  const custom = $("#meal-title").value.trim();
+  const type = draft.type || autoTitle();
+  const title = custom || type;
+  const editing = draft.editId && state.meals.find((m) => m.id === draft.editId);
+  if (editing) Object.assign(editing, { title, type, items, kcal });
+  else state.meals.push({ id: uid(), day: today(), at: Date.now(), title, type, items, kcal, thumb: draft.thumb });
+  if ($("#fav-toggle").checked) {
+    const favTitle = custom ? custom
+      : `${type} · ${items[0].nom.split(/[,(]/)[0].trim()}${items.length > 1 ? ` + ${items.length - 1}` : ""}`;
+    state.favorites = state.favorites.filter((f) => norm(f.title) !== norm(favTitle));
+    state.favorites.unshift({ id: uid(), title: favTitle, items: items.map((i) => ({ ...i })), kcal });
+  }
+  save();
+  closeAnalysis(false);
+  renderFood();
+  if (!editing && mealHabitOn() && state.meals.filter((m) => m.day === today()).length === 1 && celebrateIfPerfect()) return;
+  toast(editing ? "Repas modifié" : `+${kcal} kcal enregistrées`);
+};
+
+// --- appel Claude (vision) ---
+const MEAL_SCHEMA = {
+  type: "object",
+  properties: {
+    titre: { type: "string", description: "Nom court du repas, en français" },
+    aliments: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          nom: { type: "string" },
+          quantite: { type: "string", description: "Portion estimée, ex. '150 g' ou '1 bol'" },
+          kcal: { type: "integer" },
+        },
+        required: ["nom", "quantite", "kcal"],
+        additionalProperties: false,
+      },
+    },
+    confiance: { type: "string", enum: ["faible", "moyenne", "elevee"] },
+  },
+  required: ["titre", "aliments", "confiance"],
+  additionalProperties: false,
+};
+
+let AnthropicMod = null;
+async function estimateCalories(base64Jpeg) {
+  if (!AnthropicMod) AnthropicMod = (await import("https://esm.sh/@anthropic-ai/sdk")).default;
+  const Anthropic = AnthropicMod;
+  // Usage perso uniquement : la clé est sur l'appareil de l'utilisateur, jamais dans le code publié.
+  const client = new Anthropic({ apiKey: state.settings.apiKey, dangerouslyAllowBrowser: true });
+  try {
+    const response = await client.beta.messages.create({
+      model: MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "low", format: { type: "json_schema", schema: MEAL_SCHEMA } },
+      system:
+        "Tu es un nutritionniste. À partir d'une photo de repas, identifie chaque aliment visible, " +
+        "estime la portion à partir des indices visuels (taille de l'assiette, couverts, emballages) " +
+        "et donne les kcal de chaque aliment. Pense aux sauces, huiles et boissons visibles. " +
+        "Si la photo ne montre pas de nourriture, renvoie une liste vide avec confiance 'faible'. Réponds en français.",
+      messages: [{
+        role: "user",
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/jpeg", data: base64Jpeg } },
+          { type: "text", text: "Estime les calories de ce repas." },
+        ],
+      }],
+    });
+    if (response.stop_reason === "refusal") throw Object.assign(new Error("refusal"), { userMessage: "Claude n'a pas pu analyser cette photo. Saisis le repas à la main." });
+    const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    const data = JSON.parse(text);
+    if (!data.aliments.length) throw Object.assign(new Error("empty"), { userMessage: "Aucun aliment détecté sur la photo." });
+    return data;
+  } catch (err) {
+    if (err.userMessage) throw err;
+    if (err instanceof Anthropic.AuthenticationError) err.userMessage = "Clé API refusée. Vérifie-la dans Réglages.";
+    else if (err instanceof Anthropic.RateLimitError) err.userMessage = "Trop de requêtes, réessaie dans une minute.";
+    else if (err instanceof Anthropic.APIStatusError && err.status === 400 && /credit/i.test(err.message)) err.userMessage = "Plus de crédit sur ton compte Claude API.";
+    else if (err instanceof Anthropic.APIConnectionError) err.userMessage = "Pas de connexion internet.";
+    throw err;
+  }
+}
+
+// ---------- RÉGLAGES ----------
+$("#meal-habit-toggle").addEventListener("change", (e) => { state.settings.mealHabit = e.target.checked; save(); });
+function renderSettings() {
+  $("#meal-habit-toggle").checked = mealHabitOn();
+  $("#api-key").value = state.settings.apiKey || "";
+  $("#kcal-goal").value = state.settings.kcalGoal || 2200;
+  fillCalc();
+  const box = $("#habit-admin"); box.innerHTML = state.habits.length ? "" : `<div class="empty">Aucune habitude.</div>`;
+  state.habits.forEach((h, i) => {
+    const row = document.createElement("div");
+    row.className = "list-row";
+    row.innerHTML = `<span class="dot" style="background:${h.color}"></span>
+      <div class="grow">${esc(h.name)}</div>
+      <button class="btn btn-ghost btn-icon" aria-label="Monter ${esc(h.name)}"${i === 0 ? " disabled style=\"opacity:.3\"" : ""}>${ic("arrow-up")}</button>
+      <button class="btn btn-ghost btn-icon" aria-label="Supprimer ${esc(h.name)}" style="color:var(--danger)">${ic("trash-2")}</button>`;
+    const [up, del] = row.querySelectorAll("button");
+    up.onclick = () => { if (i > 0) { [state.habits[i - 1], state.habits[i]] = [state.habits[i], state.habits[i - 1]]; save(); renderSettings(); } };
+    del.onclick = () => { if (confirm(`Supprimer « ${h.name} » et tous ses carrés ?`)) { state.habits.splice(i, 1); save(); renderSettings(); } };
+    box.appendChild(row);
+  });
+  icons();
+}
+$("#save-settings").onclick = () => {
+  state.settings.apiKey = $("#api-key").value.trim();
+  const asked = Number($("#kcal-goal").value) || 2200;
+  state.settings.kcalGoal = Math.max(800, Math.min(6000, asked));
+  if (asked !== state.settings.kcalGoal) toast(`Objectif ajusté à ${state.settings.kcalGoal} kcal (entre 800 et 6000)`, "circle-alert");
+  $("#kcal-goal").value = state.settings.kcalGoal;
+  save(); renderCalc(); if (asked === state.settings.kcalGoal) toast("Réglages enregistrés");
+};
+// ---------- CALCULATEUR D'OBJECTIF ----------
+// Sources (vérifiées) :
+// - Métabolisme de base : Mifflin-St Jeor (1990), l'équation la plus fiable chez l'adulte
+//   (Frankenfield 2005, J Am Diet Assoc : à ±10 % près pour la majorité des gens).
+//   Si la masse grasse est connue : Katch-McArdle, 370 + 21,6 × masse maigre.
+// - Activité : multiplicateurs usuels 1,2 / 1,375 / 1,55 / 1,725 / 1,9.
+// - Sèche : perte de 0,5 à 1 % du poids par semaine pour garder le muscle (Helms 2014, JISSN) ;
+//   on vise 0,75 %, déficit plafonné à 25 % de la dépense, jamais sous le métabolisme de base
+//   ni sous 1 200 kcal (femme) / 1 500 kcal (homme).
+// - Skinny fat (recomposition) : maintien ou léger déficit (~250 kcal) avec beaucoup de
+//   protéines et de la musculation (essai Eur J Appl Physiol 2026 ; Stronger by Science).
+// - Prise propre : +10 %, bas de la fourchette 10-20 % (Iraki 2019, Sports).
+// - Protéines : 1,4-2,0 g/kg (ISSN 2017), plateau vers 1,6 g/kg et jusqu'à 2,2 (Morton 2018),
+//   plus en déficit (ISSN : 2,3-3,1 g/kg chez les sportifs entraînés).
+// - 1 kg de graisse ≈ 7 700 kcal (approximation, pour afficher le rythme attendu).
+const CALC_GOALS = {
+  cut:    { label: "Sèche", prot: [2.0, 2.4], hint: "Perdre du gras en gardant le muscle : jusqu'à 0,75 % de ton poids par semaine." },
+  recomp: { label: "Skinny fat", prot: [1.8, 2.2], hint: "Recomposition : léger déficit, beaucoup de protéines et musculation 3 fois par semaine. Le poids bouge peu, le tour de taille baisse." },
+  keep:   { label: "Maintien", prot: [1.4, 2.0], hint: "Garder ton poids actuel." },
+  gain:   { label: "Prise", prot: [1.6, 2.2], hint: "Prise de muscle propre : petit surplus pour limiter le gras." },
+};
+function calcTarget({ sex, age, height, weight, activity, bf, goal }) {
+  const lean = bf ? weight * (1 - bf / 100) : null;
+  const bmr = lean ? 370 + 21.6 * lean : 10 * weight + 6.25 * height - 5 * age + (sex === "f" ? -161 : 5);
+  const tdee = bmr * activity;
+  let delta = 0;
+  if (goal === "cut") delta = -Math.min(weight * 0.0075 * 7700 / 7, tdee * 0.25);
+  if (goal === "recomp") delta = -Math.max(150, Math.min(300, tdee * 0.10));
+  if (goal === "gain") delta = tdee * 0.10;
+  // Moins de 18 ans : jamais de déficit (croissance) ; la recomposition se fait au maintien
+  const minor = age < 18 && delta < 0;
+  if (minor) delta = 0;
+  const floor = Math.max(bmr, sex === "f" ? 1200 : 1500);
+  let target = tdee + delta, floored = false;
+  if (delta < 0 && target < floor) { target = Math.min(tdee, floor); floored = true; }
+  const r10 = (x) => Math.round(x / 10) * 10;
+  // Protéines : sur le poids, ramené à un IMC de 25 en cas de surpoids (sinon c'est surestimé).
+  // En sèche avec % de gras connu : 2,3-3,1 g par kg de masse maigre (Helms 2014).
+  const refW = Math.min(weight, 25 * (height / 100) ** 2);
+  const [pLo, pHi] = lean && goal === "cut" ? [2.3, 3.1] : CALC_GOALS[goal].prot;
+  const base = lean && goal === "cut" ? lean : refW;
+  const T = r10(target), D = r10(tdee);
+  return {
+    bmr: r10(bmr), tdee: D, target: T, delta: T - D, floored, minor, noRoom: floored && T === D,
+    kgWeek: ((T - D) * 7) / 7700, pctWeek: ((T - D) * 7) / 7700 / weight * 100,
+    prot: [Math.round(base * pLo / 5) * 5, Math.round(base * pHi / 5) * 5],
+    formula: lean ? "Katch-McArdle" : "Mifflin-St Jeor",
+  };
+}
+const calcProfile = () => (state.settings.profile ||= { sex: "m", activity: "1.375", goal: "recomp" });
+function readCalc() {
+  const p = calcProfile();
+  const num = (id) => { const v = parseFloat(String($(id).value).replace(",", ".")); return Number.isFinite(v) ? v : null; };
+  Object.assign(p, { age: num("#calc-age"), height: num("#calc-height"), weight: num("#calc-weight"), bf: num("#calc-bf"), activity: $("#calc-activity").value });
+  save();
+  return p;
+}
+function renderCalc() {
+  const p = calcProfile();
+  document.querySelectorAll("#calc-sex button").forEach((b) => { b.classList.toggle("on", b.dataset.v === p.sex); b.setAttribute("aria-pressed", b.dataset.v === p.sex); });
+  document.querySelectorAll("#calc-goal button").forEach((b) => { b.classList.toggle("on", b.dataset.v === p.goal); b.setAttribute("aria-pressed", b.dataset.v === p.goal); });
+  $("#calc-goal-hint").textContent = CALC_GOALS[p.goal].hint;
+  const out = $("#calc-out");
+  const ok = p.age >= 15 && p.age <= 90 && p.height >= 120 && p.height <= 230 && p.weight >= 35 && p.weight <= 250;
+  if (!ok) {
+    out.innerHTML = (p.age || p.height || p.weight) ? `<div class="hint" style="margin:0">Renseigne un âge (15-90 ans), une taille (120-230 cm) et un poids (35-250 kg).</div>` : "";
+    return;
+  }
+  // % de gras plausible seulement (en dessous : quasi impossible, et ça gonflerait la cible)
+  const bfMin = p.sex === "f" ? 12 : 6;
+  const bf = p.bf >= bfMin && p.bf <= 60 ? p.bf : null;
+  const r = calcTarget({ ...p, activity: Number(p.activity), bf });
+  const n = (x) => Math.abs(x).toLocaleString("fr-FR");
+  const kg = Math.abs(r.kgWeek).toLocaleString("fr-FR", { maximumFractionDigits: 2 });
+  const pct = Math.abs(r.pctWeek).toLocaleString("fr-FR", { maximumFractionDigits: 2 });
+  const still = Math.abs(r.kgWeek) < 0.05;
+  const rate = {
+    cut: still ? "Poids stable" : `Environ −${kg} kg par semaine (${pct} % de ton poids)`,
+    recomp: still ? "Poids stable : le gras part, le muscle se construit si tu t'entraînes" : `Environ −${kg} kg par semaine : le gras part, le muscle se construit si tu t'entraînes`,
+    keep: "Poids stable",
+    gain: `Au plus +${kg} kg par semaine`,
+  }[p.goal];
+  const adj = r.delta === 0 ? "aucun" : `${r.delta > 0 ? "+" : "−"}${n(r.delta)} kcal`;
+  const warns = [];
+  const plancher = p.sex === "f" ? "1 200" : "1 500";
+  if (r.minor) warns.push("Moins de 18 ans : pas de déficit, le corps est encore en croissance. Cible au maintien ; parles-en à un médecin si tu veux perdre du poids.");
+  else if (r.noRoom) warns.push(`Ta dépense est déjà sous le plancher de sécurité (métabolisme de base, ${plancher} kcal minimum) : pas de déficit possible. Bouger plus est la seule marge.`);
+  else if (r.floored) warns.push(`Déficit réduit : on ne descend jamais sous ton métabolisme de base ni sous ${plancher} kcal.${p.goal === "cut" ? " À ce gabarit, « Skinny fat » ou plus d'activité donnera de meilleurs résultats." : ""}`);
+  else if (p.age < 18) warns.push("Moins de 18 ans : ces formules sont faites pour les adultes, prends le résultat comme un ordre de grandeur.");
+  if (p.bf != null && !bf) warns.push(`% de masse grasse ignoré : il doit être entre ${bfMin} et 60 %.`);
+  const same = r.target === Number(state.settings.kcalGoal);
+  out.innerHTML = `
+    <div class="calc-big"><b>${n(r.target)}</b><span>kcal par jour</span></div>
+    <div class="calc-rate">${rate}</div>
+    <div class="calc-rows">
+      <div><span>Métabolisme de base</span><b>${n(r.bmr)} kcal</b></div>
+      <div><span>Dépense du jour (maintien)</span><b>${n(r.tdee)} kcal</b></div>
+      <div><span>Ajustement ${CALC_GOALS[p.goal].label.toLowerCase()}</span><b>${adj}</b></div>
+      <div><span>Protéines</span><b>${r.prot[0]} à ${r.prot[1]} g</b></div>
+    </div>
+    ${warns.map((w) => `<div class="calc-warn">${ic("triangle-alert")}<span>${w}</span></div>`).join("")}
+    <button class="btn ${same ? "btn-outline" : "btn-primary"} btn-block" id="calc-apply" type="button" style="margin-top:14px"${same ? " disabled" : ""}>${same ? `${ic("check")}C'est ton objectif actuel` : `Utiliser ${n(r.target)} kcal comme objectif`}</button>
+    <div class="calc-src">Estimation (${r.formula}) juste à ±10 % pour la plupart des gens. Pèse-toi 3 à 4 matins par semaine : si au bout de 2 à 3 semaines la tendance ne suit pas, ajuste de 100 à 150 kcal.</div>`;
+  icons();
+  $("#calc-apply").onclick = () => {
+    const prev = state.settings.kcalGoal;
+    state.settings.kcalGoal = r.target; save();
+    $("#kcal-goal").value = r.target; renderFood(); renderCalc();
+    toast(`Objectif : ${n(r.target)} kcal par jour`, "target", () => { state.settings.kcalGoal = prev; save(); $("#kcal-goal").value = prev; renderFood(); renderCalc(); });
+  };
+}
+function fillCalc() {
+  const p = calcProfile();
+  for (const [id, k] of [["#calc-age", "age"], ["#calc-height", "height"], ["#calc-weight", "weight"], ["#calc-bf", "bf"]]) $(id).value = p[k] ?? "";
+  $("#calc-activity").value = p.activity;
+  renderCalc();
+}
+["#calc-age", "#calc-height", "#calc-weight", "#calc-bf"].forEach((id) => $(id).addEventListener("input", () => { readCalc(); renderCalc(); }));
+$("#calc-activity").addEventListener("change", () => { readCalc(); renderCalc(); });
+$("#calc-sex").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; calcProfile().sex = b.dataset.v; save(); renderCalc(); });
+$("#calc-goal").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; calcProfile().goal = b.dataset.v; save(); renderCalc(); });
+
+$("#export-btn").onclick = async () => {
+  const data = { ...state, settings: { ...state.settings, apiKey: "" } }; // jamais la clé dans l'export
+  const file = new File([JSON.stringify(data)], `carres-${today()}.json`, { type: "application/json" });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch {}
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+};
+$("#import-input").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (!Array.isArray(data.habits) || !Array.isArray(data.meals)) throw new Error();
+    if (!confirm("Remplacer les données actuelles par ce fichier ?")) return;
+    const apiKey = state.settings.apiKey;
+    Object.assign(state, data);
+    state.settings = { ...data.settings, apiKey };
+    save(); render(); toast("Données importées");
+  } catch { toast("Fichier invalide"); }
+});
+
+// ---------- style (Apple / Liquid Glass / Pro blanc) ----------
+const THEME_BG = { apple: "#f2f2f7", glass: "#f4f5f9", pro: "#ffffff" };
+function applyTheme(t) {
+  if (!THEME_BG[t]) t = "apple";
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem("carres-theme", t);
+  document.querySelectorAll("#theme-seg button").forEach((b) => { b.classList.toggle("on", b.dataset.theme === t); b.setAttribute("aria-pressed", String(b.dataset.theme === t)); });
+  document.querySelector('meta[name="theme-color"]').content = THEME_BG[t];
+}
+document.querySelectorAll("#theme-seg button").forEach((b) => (b.onclick = () => applyTheme(b.dataset.theme)));
+applyTheme(document.documentElement.dataset.theme);
+
+// Au défilement : la barre d'onglets se cache en descendant, revient en remontant,
+// et (style Apple) le gros titre laisse place à une petite barre de titre floutée.
+let lastY = 0;
+window.addEventListener("scroll", () => {
+  const y = window.scrollY, nav = $("nav");
+  if (y > lastY + 6 && y > 80) nav.classList.add("away");
+  else if (y < lastY - 6 || y < 80) nav.classList.remove("away");
+  const bar = $("#compact-bar");
+  bar.textContent = document.querySelector("section:not(.hidden) h1")?.textContent || "";
+  bar.classList.toggle("show", y > 48);
+  lastY = y;
+}, { passive: true });
+
+// ---------- rendu ----------
+function render() {
+  if (!$("#tab-habits").classList.contains("hidden")) renderHabits();
+  if (!$("#tab-food").classList.contains("hidden")) renderFood();
+  if (!$("#tab-settings").classList.contains("hidden")) renderSettings();
+}
+render();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) render(); }); // nouveau jour au réveil
+window.addEventListener("resize", render);
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+navigator.storage?.persist?.().catch(() => {});
