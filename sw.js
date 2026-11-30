@@ -1,6 +1,6 @@
 // Cache de l'app pour qu'elle s'ouvre même hors ligne.
 // Réseau d'abord (pour recevoir les mises à jour), cache en secours.
-const CACHE = "carres-v18";
+const CACHE = "carres-v19";
 const CDN = ["unpkg.com", "cdn.jsdelivr.net", "rsms.me"]; // icônes, confettis, police : gardés en cache pour le hors-ligne
 const SHELL = ["./", "index.html", "app.js", "theme-glass.css", "theme-apple.css", "aliments.json", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 

@@ -245,7 +245,12 @@ function renderHabits(popKey) {
     grid.scrollLeft = grid.scrollWidth;
     // Actions
     if (h.auto) card.querySelector(".check").addEventListener("click", (e) => { e.stopPropagation(); closeAnalysisIfOpen(); $('nav button[data-tab="food"]').click(); $("#manual-btn").click(); });
-    else card.querySelector(".check").addEventListener("click", (e) => { e.stopPropagation(); toggle(h.id, t); });
+    else card.querySelector(".check").addEventListener("click", (e) => {
+      e.stopPropagation();
+      // Écran dessiné avant minuit : ne jamais décocher hier par erreur, on coche le vrai jour
+      if (today() !== t) { renderHabits(); toggle(h.id, today()); return; }
+      toggle(h.id, t);
+    });
     card.querySelector(".catch-up")?.addEventListener("click", (e) => { e.stopPropagation(); ui.caught.add(h.id); toggle(h.id, y); });
     card.querySelector(".week-btn")?.addEventListener("click", (e) => { e.stopPropagation(); ui.week.has(h.id) ? ui.week.delete(h.id) : ui.week.add(h.id); renderHabits(); });
     card.querySelectorAll(".wday").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); toggle(h.id, b.dataset.k); }));
@@ -1218,6 +1223,11 @@ function render() {
 }
 render();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) render(); }); // nouveau jour au réveil
+// App restée ouverte à l'écran au passage de minuit : on redessine pour le nouveau jour
+(function atMidnight() {
+  const next = new Date(); next.setHours(24, 0, 2, 0);
+  setTimeout(() => { render(); atMidnight(); }, next - Date.now());
+})();
 window.addEventListener("resize", render);
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
