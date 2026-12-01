@@ -906,8 +906,9 @@ const COACH_SCHEMA = { type: "OBJECT", properties: { reponse: { type: "STRING" }
 // Coach : modèle léger d abord (rapide). « Précis » (réglage ou demande dans le message) : le plus gros modèle d abord.
 const WANTS_BIG = /(gros|grand|meilleur|puissant|intelligent)\s+mod[eè]le|mod[eè]le\s+(le\s+)?(plus\s+)?(gros|puissant|intelligent|pr[eé]cis)|r[eé]fl[eé]chis\s+bien|mode\s+pr[eé]cis/i;
 async function askCoach(question, precise = false) {
-  const order = precise ? GEMINI_MODELS : [...GEMINI_MODELS].reverse();
-  const tries = [...order, ...order];
+  // Précis : on insiste sur les gros modèles (2 tours) avant de se rabattre sur le léger en dernier recours
+  const big = GEMINI_MODELS.filter((m) => !m.includes("lite")), lite = GEMINI_MODELS.filter((m) => m.includes("lite"));
+  const tries = precise ? [...big, ...big, ...lite] : [...lite, ...big, ...lite, ...big];
   const fail = (msg) => Object.assign(new Error(msg), { userMessage: msg });
   // Historique valide pour Gemini : sans les erreurs, alternance user/model, commence par l'utilisateur
   const history = [];
@@ -920,7 +921,7 @@ async function askCoach(question, precise = false) {
   if (history.length && history[history.length - 1].role === "user") history.pop(); // la question en cours est ajoutée juste après
   let lastErr;
   for (const [n, model] of tries.entries()) {
-    if (n === GEMINI_MODELS.length) await pause(2500); // tous saturés : on souffle avant le 2e tour
+    if (n === (precise ? big.length : GEMINI_MODELS.length)) await pause(2500); // tous saturés : on souffle avant le 2e tour
     let res;
     try {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -962,7 +963,7 @@ function renderCoach() {
   $("#coach-quick").classList.toggle("hidden", !hasKey || coachBusy);
   document.querySelectorAll("#coach-mode button").forEach((b) => { const on = (b.dataset.v === "precise") === !!state.settings.coachPrecise; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
   box.innerHTML = !c.messages.length ? `<div class="coach-empty">${ic("sparkles")}<div>Ton coach voit tes repas, tes habitudes (sport compris), tes jeûnes et ton poids. Demande-lui un bilan ou parle-lui de toi : il retient l'essentiel.</div></div>`
-    : c.messages.map((m) => `<div class="bubble ${m.role}">${m.role === "user" ? esc(m.text) : coachFmt(m.text)}${m.model ? `<div class="model-note">${m.model.includes("lite") ? "Rapide" : "Précis"} · ${esc(m.model)}</div>` : ""}${m.saved?.length ? `<div class="mem-note">${ic("bookmark")}Retenu : ${m.saved.map(esc).join(" · ")}</div>` : ""}</div>`).join("")
+    : c.messages.map((m) => `<div class="bubble ${m.role}">${m.role === "user" ? esc(m.text) : coachFmt(m.text)}${m.model ? `<div class="model-note">${m.precise && m.model.includes("lite") ? "Mode précis demandé, mais les gros modèles étaient saturés : réponse du modèle rapide" : `${m.model.includes("lite") ? "Rapide" : "Précis"} · ${esc(m.model)}`}</div>` : ""}${m.saved?.length ? `<div class="mem-note">${ic("bookmark")}Retenu : ${m.saved.map(esc).join(" · ")}</div>` : ""}</div>`).join("")
       + (coachBusy ? `<div class="bubble ai typing" aria-label="Le coach écrit">${ic("loader-circle", "spin")}Le coach réfléchit…</div>` : "");
   icons();
 }
@@ -979,7 +980,7 @@ async function sendCoach(text) {
     const saved = r.a_retenir.filter((x) => !known.has(norm(x)));
     for (const x of saved) c.memory.push({ text: x, at: today() });
     if (c.memory.length > MEM_MAX) await compactMemory();
-    c.messages.push({ role: "ai", text: r.reponse, saved, at: Date.now(), model: r.model });
+    c.messages.push({ role: "ai", text: r.reponse, saved, at: Date.now(), model: r.model, precise });
   } catch (e) {
     c.messages.push({ role: "ai", text: "Erreur : " + (e.userMessage || "Erreur inattendue."), at: Date.now(), error: true });
   }
