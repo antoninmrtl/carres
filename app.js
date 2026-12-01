@@ -1217,6 +1217,7 @@ $("#photo-input").addEventListener("change", async (e) => {
     $("#meal-title").value = draft.title;
     for (const a of res.aliments) draft.items.push({ nom: a.quantite ? `${a.nom} (${a.quantite})` : a.nom, kcal: a.kcal, g: parseGrams(a.quantite) });
     renderItems();
+    refreshSheetScroll();
   } catch (err) {
     console.error(err);
     setStatus(`<div class="err">${ic("circle-alert")}<span>${esc(err.userMessage || "L'analyse a échoué. Vérifie ta connexion ou ta clé.")}</span></div>`);
@@ -1277,6 +1278,7 @@ function openAnalysis(src, title) {
   $("#sheet-dim").classList.add("show");
   document.body.classList.add("sheet-open");
   $("#analysis-body").classList.add("hidden");
+  $("#sheet-foot").classList.add("hidden");
   const p = $("#preview");
   if (src) { p.src = src; p.classList.remove("hidden"); } else p.classList.add("hidden");
   $("#analysis").scrollTop = 0;
@@ -1295,6 +1297,14 @@ function showDraft(d) {
   renderItems();
   renderResults();
   $("#analysis-body").classList.remove("hidden");
+  $("#sheet-foot").classList.remove("hidden");
+  refreshSheetScroll();
+}
+// iPhone (Safari) : une feuille fixe dont le contenu grandit pendant qu'elle est ouverte peut
+// rester bloquée sans défilement. Couper puis remettre le défilement force iOS à le recalculer.
+function refreshSheetScroll() {
+  const a = $("#analysis"), top = a.scrollTop;
+  a.style.overflowY = "hidden"; void a.offsetHeight; a.style.overflowY = ""; a.scrollTop = top;
 }
 
 // ---------- Base d'aliments (Ciqual) + produits (Open Food Facts) ----------
@@ -1612,12 +1622,13 @@ function renderItems() {
   updateTotal();
   icons();
 }
-function updateTotal() { $("#analysis-total").textContent = draft.items.reduce((s, i) => s + (Number(i.kcal) || 0), 0); }
+function updateTotal() { const t = draft.items.reduce((s, i) => s + (Number(i.kcal) || 0), 0); $("#analysis-total").textContent = t; $("#save-total").textContent = t.toLocaleString("fr-FR"); }
 $("#add-item").onclick = () => {
   draft.items.push({ nom: "", kcal: 0, custom: true }); renderItems();
   const ins = $("#items").querySelectorAll(".item"); ins[ins.length - 1]?.querySelector("input")?.focus();
 };
 $("#analysis-cancel").onclick = () => closeAnalysis();
+$("#analysis-save2").onclick = () => $("#analysis-save").click();
 $("#analysis-save").onclick = () => {
   const items = draft.items.filter((i) => i.nom.trim() || i.kcal).map(({ custom, ...i }) => ({ ...i, nom: i.nom.trim() || "Aliment", kcal: Number(i.kcal) || 0 }));
   if (!items.length) return toast("Ajoute au moins un aliment", "circle-alert");
@@ -1832,28 +1843,28 @@ document.querySelectorAll(".key-clear").forEach((b) => b.addEventListener("click
 //   (Frankenfield 2005, J Am Diet Assoc : à ±10 % près pour la majorité des gens).
 //   Si la masse grasse est connue : Katch-McArdle, 370 + 21,6 × masse maigre.
 // - Activité : multiplicateurs usuels 1,2 / 1,375 / 1,55 / 1,725 / 1,9.
-// - Sèche : perte de 0,5 à 1 % du poids par semaine pour garder le muscle (Helms 2014, JISSN) ;
-//   on vise 0,75 %, déficit plafonné à 25 % de la dépense, jamais sous le métabolisme de base
-//   ni sous 1 200 kcal (femme) / 1 500 kcal (homme).
-// - Skinny fat (recomposition) : maintien ou léger déficit (~250 kcal) avec beaucoup de
-//   protéines et de la musculation (essai Eur J Appl Physiol 2026 ; Stronger by Science).
+// - Sèche et skinny fat : rythme choisi (0,25 / 0,5 / 0,75 / 1 kg par semaine, défaut 0,5),
+//   déficit = rythme × 7 700 / 7, plafonné à 25 % de la dépense, jamais sous le métabolisme
+//   de base ni sous 1 200 kcal (femme) / 1 500 kcal (homme). Helms 2014 (JISSN) : 0,5-1 % du
+//   poids par semaine garde le muscle. Skinny fat : même déficit, mais protéines plus hautes et
+//   musculation 3 fois par semaine (le muscle se construit pendant que le gras part).
 // - Prise propre : +10 %, bas de la fourchette 10-20 % (Iraki 2019, Sports).
 // - Protéines : 1,4-2,0 g/kg (ISSN 2017), plateau vers 1,6 g/kg et jusqu'à 2,2 (Morton 2018),
 //   plus en déficit (ISSN : 2,3-3,1 g/kg chez les sportifs entraînés).
 // - 1 kg de graisse ≈ 7 700 kcal (approximation, pour afficher le rythme attendu).
 const CALC_GOALS = {
-  cut:    { label: "Sèche", prot: [2.0, 2.4], hint: "Perdre du gras en gardant le muscle : jusqu'à 0,75 % de ton poids par semaine." },
-  recomp: { label: "Skinny fat", prot: [1.8, 2.2], hint: "Recomposition : léger déficit, beaucoup de protéines et musculation 3 fois par semaine. Le poids bouge peu, le tour de taille baisse." },
+  cut:    { label: "Sèche", prot: [2.0, 2.4], hint: "Perdre du gras en gardant le muscle." },
+  recomp: { label: "Skinny fat", prot: [1.8, 2.2], hint: "Perdre le gras et construire du muscle : déficit, beaucoup de protéines et musculation 3 fois par semaine." },
   keep:   { label: "Maintien", prot: [1.4, 2.0], hint: "Garder ton poids actuel." },
   gain:   { label: "Prise", prot: [1.6, 2.2], hint: "Prise de muscle propre : petit surplus pour limiter le gras." },
 };
-function calcTarget({ sex, age, height, weight, activity, bf, goal }) {
+const CALC_PACES = { 0.25: "Le plus facile à tenir.", 0.5: "Le rythme le plus conseillé.", 0.75: "Possible si tu dépenses beaucoup.", 1: "Rarement raisonnable : souvent limité par le plancher." };
+function calcTarget({ sex, age, height, weight, activity, bf, goal, pace = 0.5 }) {
   const lean = bf ? weight * (1 - bf / 100) : null;
   const bmr = lean ? 370 + 21.6 * lean : 10 * weight + 6.25 * height - 5 * age + (sex === "f" ? -161 : 5);
   const tdee = bmr * activity;
-  let delta = 0;
-  if (goal === "cut") delta = -Math.min(weight * 0.0075 * 7700 / 7, tdee * 0.25);
-  if (goal === "recomp") delta = -Math.max(150, Math.min(300, tdee * 0.10));
+  let delta = 0, capped = false;
+  if (goal === "cut" || goal === "recomp") { const want = pace * 7700 / 7; capped = want > tdee * 0.25; delta = -Math.min(want, tdee * 0.25); }
   if (goal === "gain") delta = tdee * 0.10;
   // Moins de 18 ans : jamais de déficit (croissance) ; la recomposition se fait au maintien
   const minor = age < 18 && delta < 0;
@@ -1869,13 +1880,13 @@ function calcTarget({ sex, age, height, weight, activity, bf, goal }) {
   const base = lean && goal === "cut" ? lean : refW;
   const T = r10(target), D = r10(tdee);
   return {
-    bmr: r10(bmr), tdee: D, target: T, delta: T - D, floored, minor, noRoom: floored && T === D,
+    bmr: r10(bmr), tdee: D, target: T, delta: T - D, floored, minor, capped: capped && !floored, noRoom: floored && T === D,
     kgWeek: ((T - D) * 7) / 7700, pctWeek: ((T - D) * 7) / 7700 / weight * 100,
     prot: [Math.round(base * pLo / 5) * 5, Math.round(base * pHi / 5) * 5],
     formula: lean ? "Katch-McArdle" : "Mifflin-St Jeor",
   };
 }
-const calcProfile = () => (state.settings.profile ||= { sex: "m", activity: "1.375", goal: "recomp" });
+const calcProfile = () => { const p = (state.settings.profile ||= { sex: "m", activity: "1.375", goal: "recomp" }); if (!(p.pace in CALC_PACES)) p.pace = 0.5; return p; };
 function readCalc() {
   const p = calcProfile();
   const num = (id) => { const v = parseFloat(String($(id).value).replace(",", ".")); return Number.isFinite(v) ? v : null; };
@@ -1888,6 +1899,10 @@ function renderCalc() {
   document.querySelectorAll("#calc-sex button").forEach((b) => { b.classList.toggle("on", b.dataset.v === p.sex); b.setAttribute("aria-pressed", b.dataset.v === p.sex); });
   document.querySelectorAll("#calc-goal button").forEach((b) => { b.classList.toggle("on", b.dataset.v === p.goal); b.setAttribute("aria-pressed", b.dataset.v === p.goal); });
   $("#calc-goal-hint").textContent = CALC_GOALS[p.goal].hint;
+  const loses = p.goal === "cut" || p.goal === "recomp";
+  $("#calc-pace-wrap").hidden = !loses;
+  document.querySelectorAll("#calc-pace button").forEach((b) => { const on = Number(b.dataset.v) === p.pace; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  $("#calc-pace-hint").textContent = CALC_PACES[p.pace];
   const out = $("#calc-out");
   const ok = p.age >= 15 && p.age <= 90 && p.height >= 120 && p.height <= 230 && p.weight >= 35 && p.weight <= 250;
   if (!ok) {
@@ -1914,6 +1929,7 @@ function renderCalc() {
   if (r.minor) warns.push("Moins de 18 ans : pas de déficit, le corps est encore en croissance. Cible au maintien ; parles-en à un médecin si tu veux perdre du poids.");
   else if (r.noRoom) warns.push(`Ta dépense est déjà sous le plancher de sécurité (métabolisme de base, ${plancher} kcal minimum) : pas de déficit possible. Bouger plus est la seule marge.`);
   else if (r.floored) warns.push(`Déficit réduit : on ne descend jamais sous ton métabolisme de base ni sous ${plancher} kcal.${p.goal === "cut" ? " À ce gabarit, « Skinny fat » ou plus d'activité donnera de meilleurs résultats." : ""}`);
+  else if (r.capped) warns.push(`Rythme ralenti : on ne retire jamais plus de 25 % de ta dépense, sinon tu perds du muscle et la faim prend le dessus.`);
   else if (p.age < 18) warns.push("Moins de 18 ans : ces formules sont faites pour les adultes, prends le résultat comme un ordre de grandeur.");
   if (p.bf != null && !bf) warns.push(`% de masse grasse ignoré : il doit être entre ${bfMin} et 60 %.`);
   const same = r.target === Number(state.settings.kcalGoal);
@@ -1946,6 +1962,7 @@ function fillCalc() {
 ["#calc-age", "#calc-height", "#calc-weight", "#calc-bf"].forEach((id) => $(id).addEventListener("input", () => { readCalc(); renderCalc(); }));
 $("#calc-activity").addEventListener("change", () => { readCalc(); renderCalc(); });
 $("#calc-sex").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; calcProfile().sex = b.dataset.v; save(); renderCalc(); });
+$("#calc-pace").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; calcProfile().pace = Number(b.dataset.v); save(); renderCalc(); });
 $("#calc-goal").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; calcProfile().goal = b.dataset.v; save(); renderCalc(); });
 
 $("#export-btn").onclick = async () => {

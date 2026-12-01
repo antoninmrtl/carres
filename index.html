@@ -413,6 +413,7 @@
   #analysis { scrollbar-width: none; overscroll-behavior: contain; }
   #analysis::-webkit-scrollbar { display: none; }
   body.sheet-open { overflow: hidden; }
+  .sheet-foot { margin-top: 12px; }
   .sheet-head { position: sticky; top: -16px; z-index: 2; background: var(--bg); padding: 6px 0 4px; }
   .field-err { color: var(--danger); font-size: 13px; margin-top: 6px; }
   .day-streak { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted-fg); margin-top: 6px; }
@@ -593,6 +594,9 @@
       <button class="btn btn-ghost btn-block hidden" id="delete-meal" style="color:var(--danger);margin-top:8px">Supprimer ce repas</button>
       <div class="hint source">Aliments : table Ciqual 2025 (Anses, licence Etalab 2.0). Produits de marque : Open Food Facts (licence ODbL).</div>
     </div>
+    <div class="sheet-foot hidden" id="sheet-foot">
+      <button class="btn btn-primary btn-block" id="analysis-save2" type="button"><i data-lucide="check"></i>Enregistrer · <span id="save-total">0</span> kcal</button>
+    </div>
   </div>
 
   <div class="section-title">Repas du jour</div>
@@ -670,6 +674,16 @@
       <button type="button" data-v="gain">Prise</button>
     </div>
     <div class="hint" id="calc-goal-hint"></div>
+    <div id="calc-pace-wrap">
+      <label class="field" id="calc-pace-label">Rythme par semaine</label>
+      <div class="seg seg4" id="calc-pace" role="group" aria-labelledby="calc-pace-label">
+        <button type="button" data-v="0.25">0,25 kg</button>
+        <button type="button" data-v="0.5">0,5 kg</button>
+        <button type="button" data-v="0.75">0,75 kg</button>
+        <button type="button" data-v="1">1 kg</button>
+      </div>
+      <div class="hint" id="calc-pace-hint"></div>
+    </div>
     <div class="calc-out" id="calc-out" aria-live="polite"></div>
   </div>
   <div class="section-title">Mon poids</div>
