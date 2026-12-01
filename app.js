@@ -1889,7 +1889,7 @@ $("#calc-goal").addEventListener("click", (e) => { const b = e.target.closest("b
 
 $("#export-btn").onclick = async () => {
   const data = { ...state, settings: { ...state.settings, apiKey: "", geminiKey: "" } }; // jamais de clé dans l'export
-  const file = new File([JSON.stringify(data)], `carres-${today()}.json`, { type: "application/json" });
+  const file = new File([JSON.stringify(data)], "carres-sauvegarde.json", { type: "application/json" });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; } catch {}
   }
