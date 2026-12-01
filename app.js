@@ -10,12 +10,13 @@ const state = load();
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (s) return { habits: [], meals: [], favorites: [], settings: {}, ...s };
+    if (s) return { habits: [], meals: [], favorites: [], chores: [], settings: {}, ...s };
   } catch {}
   return {
     habits: [{ id: uid(), name: "Boire 1,5 L d'eau", color: COLORS[1], done: {} }],
     meals: [],
     favorites: [],
+    chores: [],
     settings: { apiKey: "", kcalGoal: 2200 },
   };
 }
@@ -76,7 +77,7 @@ document.querySelectorAll("nav button").forEach((b) =>
   b.addEventListener("click", () => {
     if (!closeAnalysisIfOpen()) return;
     document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
-    ["habits", "food", "settings"].forEach((t) => $(`#tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab));
+    ["habits", "food", "chores", "settings"].forEach((t) => $(`#tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab));
     document.documentElement.dataset.tab = b.dataset.tab; // teinte du haut propre à chaque onglet (style Apple)
     window.scrollTo(0, 0);
     render();
@@ -367,6 +368,257 @@ $("#habit-save").onclick = () => {
 };
 $("#habit-name").addEventListener("input", () => { $("#habit-err")?.classList.add("hidden"); $("#habit-name").removeAttribute("aria-invalid"); });
 $("#habit-name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#habit-save").click(); });
+
+// ---------- TÂCHES (choses ponctuelles : machine, draps, poubelles…) ----------
+// Une tâche : { id, name, every (jours ; 0 = une seule fois), last (date faite), due (date visée si « une fois »), icon, prev }
+const CHORE_ICONS = {
+  "washing-machine": "#30b0c7", "bed-double": "#5856d6", "trash-2": "#00a7a0", "shopping-cart": "#ff9500",
+  "sprout": "#34c759", "sparkles": "#af52de", "shirt": "#007aff", "bath": "#32ade6",
+  "car": "#ff3b30", "scissors": "#ff2d55", "paw-print": "#a2845e", "calendar-check": "#30b0c7",
+};
+const CHORE_GUESS = [
+  [/machine|linge|lessive/, "washing-machine"], [/drap|lit\b/, "bed-double"], [/poubelle|ordure|tri\b|verre/, "trash-2"],
+  [/course|march[eé]|supermarch/, "shopping-cart"], [/plante|arros|jardin/, "sprout"], [/m[eé]nage|aspir|serpill|nettoy|poussi|vitre/, "sparkles"],
+  [/repass|v[eê]tement|habit/, "shirt"], [/bain|douche|salle de bain|wc|toilette/, "bath"], [/voiture|plein|essence|pneu/, "car"],
+  [/cheveu|coiff|ongle/, "scissors"], [/chat|chien|liti[eè]re|animal/, "paw-print"],
+];
+const CHORE_ICON_NAMES = {
+  "washing-machine": "machine à laver", "bed-double": "lit", "trash-2": "poubelle", "shopping-cart": "courses", "sprout": "plante",
+  "sparkles": "ménage", "shirt": "vêtement", "bath": "salle de bain", "car": "voiture", "scissors": "ciseaux", "paw-print": "animal", "calendar-check": "calendrier",
+};
+const guessIcon = (name) => (CHORE_GUESS.find(([re]) => re.test(norm(name))) || [, "calendar-check"])[1];
+const CHORE_EVERY = [[0, "Une fois"], [2, "2 jours"], [3, "3 jours"], [7, "1 semaine"], [14, "2 semaines"], [30, "1 mois"], ["custom", "Autre"]];
+const CHORE_SUGGEST = [
+  ["Faire une machine", 7], ["Changer les draps", 14], ["Sortir les poubelles", 3], ["Arroser les plantes", 4],
+  ["Faire les courses", 7], ["Passer l'aspirateur", 7], ["Nettoyer la salle de bain", 14],
+];
+const dayDiff = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 864e5); // b - a, en jours
+const plusDays = (k, n) => key(addDays(new Date(k + "T12:00:00"), n));
+function everyLabel(n) {
+  if (!n) return "une fois";
+  if (n === 1) return "tous les jours";
+  if (n === 7) return "toutes les semaines";
+  if (n === 30) return "tous les mois";
+  if (n % 7 === 0) return `toutes les ${n / 7} semaines`;
+  return `tous les ${n} jours`;
+}
+function choreInfo(c) {
+  const t = today();
+  const next = c.every ? (c.last ? plusDays(c.last, c.every) : t) : (c.due || t);
+  const left = dayDiff(t, next);
+  const doneToday = c.every > 0 && c.last === t;
+  const progress = c.every && c.last ? Math.min(1, Math.max(0, dayDiff(c.last, t) / c.every)) : c.every ? 1 : 0;
+  return { next, left, doneToday, progress };
+}
+const choreTodo = () => state.chores.filter((c) => { const i = choreInfo(c); return i.left <= 0 && !i.doneToday; });
+function updateChoresBadge() {
+  const n = choreTodo().length;
+  const b = $("#chores-badge");
+  b.textContent = n > 9 ? "9+" : n; b.classList.toggle("hidden", !n);
+  b.parentElement.setAttribute("aria-label", n ? `Tâches, ${n} à faire` : "Tâches");
+}
+function renderChores() {
+  updateChoresBadge();
+  const list = $("#chore-list");
+  const items = state.chores.map((c) => ({ c, i: choreInfo(c) }))
+    .sort((p, q) => (p.i.doneToday - q.i.doneToday) || (p.i.left - q.i.left) || p.c.name.localeCompare(q.c.name, "fr"));
+  const todo = items.filter((x) => x.i.left <= 0 && !x.i.doneToday).length;
+  $("#chores-label").textContent = !state.chores.length ? "Machine, draps, poubelles…" : todo ? `${todo} à faire aujourd'hui` : "Tout est à jour";
+  list.innerHTML = "";
+  if (!state.chores.length) list.innerHTML = `<div class="card chores-empty">${ic("list-checks")}<div>Ajoute les choses à faire de temps en temps.<br>L'app te dira quand c'est le moment.</div></div>`;
+  const groups = [
+    ["À faire", (x) => x.i.left <= 0 && !x.i.doneToday],
+    ["Cette semaine", (x) => x.i.left >= 1 && x.i.left <= 7 && !x.i.doneToday],
+    ["Plus tard", (x) => x.i.left > 7 && !x.i.doneToday],
+    ["Fait aujourd'hui", (x) => x.i.doneToday],
+  ];
+  for (const [title, test] of groups) {
+    const rows = items.filter(test);
+    if (!rows.length) continue;
+    const h = document.createElement("div"); h.className = "chore-group"; h.textContent = title; list.appendChild(h);
+    const card = document.createElement("div"); card.className = "card chore-card"; list.appendChild(card);
+    for (const { c, i } of rows) card.appendChild(choreRow(c, i));
+  }
+  // Suggestions en un appui : d'abord tes anciennes tâches (supprimées ou « une fois » terminées), puis des idées courantes
+  const have = new Set(state.chores.map((c) => norm(c.name)));
+  const back = (state.choreArchive || []).filter((a) => !have.has(norm(a.name))).slice(0, 6);
+  const backNames = new Set(back.map((a) => norm(a.name)));
+  const ideas = state.chores.length < 4
+    ? CHORE_SUGGEST.filter(([n]) => !have.has(norm(n)) && !backNames.has(norm(n))).slice(0, 6).map(([name, every]) => ({ name, every, icon: guessIcon(name) }))
+    : [];
+  const chipRow = (title, list, kind) => list.length ? `<div class="suggest-title">${title}</div><div class="suggest">${list.map((a, k) =>
+    `<button class="chip" type="button" data-kind="${kind}" data-k="${k}" aria-label="Ajouter ${esc(a.name)}, ${everyLabel(a.every)}">${ic(a.icon in CHORE_ICONS ? a.icon : "calendar-check")}${esc(a.name)}</button>`).join("")}</div>` : "";
+  $("#chore-suggest").innerHTML = chipRow("À reprendre", back, "back") + chipRow("Idées", ideas, "idea");
+  $("#chore-suggest").querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => {
+    const a = (b.dataset.kind === "back" ? back : ideas)[b.dataset.k];
+    const c = { id: uid(), name: a.name, every: a.every, last: null, due: null, icon: a.icon };
+    state.chores.push(c); save(); renderChores();
+    toast(`« ${a.name} » ajoutée · ${everyLabel(a.every)}`, "plus", () => { state.chores = state.chores.filter((x) => x.id !== c.id); save(); renderChores(); });
+  }));
+  icons();
+}
+function choreRow(c, i) {
+  const row = document.createElement("div");
+  row.className = "chore"; row.dataset.id = c.id;
+  const color = CHORE_ICONS[c.icon] || "#30b0c7";
+  row.style.setProperty("--tile", i.left < 0 && !i.doneToday ? "#ff3b30" : color);
+  const when = i.doneToday ? `Fait · prochaine fois ${i.next === plusDays(today(), 1) ? "demain" : `dans ${c.every} jours`}`
+    : i.left < 0 ? `En retard de ${-i.left} jour${i.left < -1 ? "s" : ""}`
+    : i.left === 0 ? "À faire aujourd'hui" : i.left === 1 ? "Demain"
+    : i.left < 14 ? `Dans ${i.left} jours` : i.left < 60 ? `Dans ${Math.round(i.left / 7)} semaines`
+    : i.left < 330 ? `Dans ${Math.round(i.left / 30)} mois` : "Dans 1 an";
+  const cls = i.doneToday ? "" : i.left < 0 ? " late" : i.left === 0 ? " today" : "";
+  // Fréquence courte, affichée seulement quand l'état n'est pas urgent (une seule ligne, même sur petit écran)
+  const freq = !c.every ? "une fois" : c.every === 1 ? "chaque jour" : c.every === 7 ? "chaque semaine" : c.every === 30 ? "chaque mois" : `tous les ${c.every} j`;
+  const meta = cls || i.doneToday ? when : `${when}<span class="chore-freq"> · ${freq}</span>`;
+  row.innerHTML = `<span class="chore-tile" style="background:${color}" aria-hidden="true">${ic(c.icon in CHORE_ICONS ? c.icon : "calendar-check")}</span>
+    <button class="chore-main" type="button" aria-label="Modifier ${esc(c.name)}, ${when}, ${everyLabel(c.every)}">
+      <div class="chore-name">${esc(c.name)}</div>
+      <div class="chore-meta${cls}">${meta}</div>
+      ${c.every && !i.doneToday ? `<div class="chore-bar" aria-hidden="true"><div style="width:${Math.round(i.progress * 100)}%"></div></div>` : ""}
+    </button>
+    <button class="check ${i.doneToday ? "on" : ""}" type="button" style="${i.doneToday ? `background:${color};border-color:${color}` : ""}"
+      aria-pressed="${i.doneToday}" aria-label="${esc(c.name)} : ${i.doneToday ? "annuler, pas encore fait" : "fait aujourd'hui"}">${ic("check")}</button>`;
+  row.querySelector(".chore-main").addEventListener("click", () => openChoreForm(c));
+  row.querySelector(".check").addEventListener("click", () => toggleChore(c.id));
+  return row;
+}
+// Mémoire des tâches retirées (supprimées ou « une fois » terminées) : elles reviennent dans « À reprendre »
+function archiveChore(c) {
+  const list = (state.choreArchive ||= []).filter((a) => norm(a.name) !== norm(c.name));
+  list.unshift({ name: c.name, every: c.every, icon: c.icon, at: today() });
+  state.choreArchive = list.slice(0, 12);
+}
+function unarchiveChore(c) { state.choreArchive = (state.choreArchive || []).filter((a) => norm(a.name) !== norm(c.name)); }
+function toggleChore(id) {
+  const c = state.chores.find((x) => x.id === id);
+  if (!c) return;
+  const t = today();
+  if (!c.every) { // tâche unique : terminée = retirée (avec Annuler)
+    const idx = state.chores.indexOf(c);
+    state.chores.splice(idx, 1); archiveChore(c); save(); renderChores(); navigator.vibrate?.(15);
+    toast(`« ${c.name} » terminée`, "check", () => { state.chores.splice(idx, 0, c); unarchiveChore(c); save(); renderChores(); });
+    return choreCelebrate();
+  }
+  if (c.last === t) { // décocher : on revient à la date d'avant
+    $("#toast").classList.remove("show");
+    c.last = c.prev ?? null; delete c.prev; save(); renderChores();
+    return;
+  }
+  const before = c.last;
+  c.prev = c.last; c.last = t; save(); renderChores(); navigator.vibrate?.(15);
+  toast(`${c.name} · à refaire ${c.every === 1 ? "demain" : `dans ${c.every} jours`}`, "check", () => {
+    c.last = before; delete c.prev; save(); renderChores();
+  });
+  choreCelebrate();
+}
+function choreCelebrate() {
+  if (state.chores.length && !choreTodo().length && state.chores.some((c) => c.last === today() || !c.every))
+    window.confetti?.({ particleCount: 40, spread: 60, origin: { y: 0.7 }, colors: ["#30b0c7", "#af52de", "#34c759"], disableForReducedMotion: true });
+}
+
+// --- formulaire (création / modification) ---
+let choreEdit = null, choreEvery = 7, choreIcon = null;
+function renderChoreEvery() {
+  const presets = CHORE_EVERY.map(([v]) => v);
+  const isCustom = !presets.includes(choreEvery);
+  $("#chore-every").innerHTML = CHORE_EVERY.map(([v, l]) => {
+    const on = v === "custom" ? isCustom : v === choreEvery;
+    return `<button class="chip${on ? " on" : ""}" type="button" data-v="${v}" aria-pressed="${on}">${l}</button>`;
+  }).join("");
+  $("#chore-every-custom").classList.toggle("hidden", !isCustom);
+  if (isCustom) $("#chore-every-n").value = choreEvery;
+  const once = choreEvery === 0;
+  $("#chore-last-label").textContent = once ? "Pour quand" : "Dernière fois";
+  $("#chore-last-hint").textContent = once ? "Laisse vide pour aujourd'hui." : "Laisse vide si tu ne sais plus : elle sera à faire aujourd'hui.";
+  const lastIn = $("#chore-last");
+  if (once) { lastIn.min = today(); lastIn.removeAttribute("max"); } else { lastIn.max = today(); lastIn.removeAttribute("min"); }
+}
+function renderChoreIcons() {
+  const name = $("#chore-name").value;
+  const ico = choreIcon || guessIcon(name);
+  $("#chore-icons").innerHTML = Object.keys(CHORE_ICONS).map((k) =>
+    `<button type="button" data-i="${k}" class="${k === ico ? "on" : ""}" style="--tile:${CHORE_ICONS[k]}" aria-pressed="${k === ico}" aria-label="Icône ${CHORE_ICON_NAMES[k]}">${ic(k)}</button>`).join("");
+  icons();
+}
+$("#chore-every").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  choreEvery = b.dataset.v === "custom" ? (CHORE_EVERY.some(([v]) => v === choreEvery) ? 10 : choreEvery) : Number(b.dataset.v);
+  renderChoreEvery();
+  if (b.dataset.v === "custom") $("#chore-every-n").focus();
+});
+$("#chore-every-n").addEventListener("input", () => { const n = Math.round(Number($("#chore-every-n").value)); if (n >= 1 && n <= 365) choreEvery = n; });
+$("#chore-icons").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; choreIcon = b.dataset.i; renderChoreIcons(); });
+$("#chore-name").addEventListener("input", () => { if (!choreIcon) renderChoreIcons(); $("#chore-err")?.classList.add("hidden"); $("#chore-name").removeAttribute("aria-invalid"); });
+$("#chore-name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#chore-save").click(); });
+function openChoreForm(c = null) {
+  choreEdit = c ? c.id : null;
+  choreEvery = c ? c.every : 7;
+  choreIcon = c ? c.icon : null;
+  $("#chore-form-title").textContent = c ? "Modifier la tâche" : "Nouvelle tâche";
+  $("#chore-save").textContent = c ? "Enregistrer" : "Créer";
+  $("#chore-delete").classList.toggle("hidden", !c);
+  $("#chore-name").value = c ? c.name : "";
+  $("#chore-last").value = c ? (c.every ? c.last || "" : c.due || "") : "";
+  renderChoreEvery(); renderChoreIcons();
+  $("#chore-list").before($("#chore-form")); // juste sous le titre, visible tout de suite
+  $("#chore-form").classList.remove("hidden");
+  $("#add-chore-btn").classList.add("hidden");
+  $("#chore-form").scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  if (!c) $("#chore-name").focus({ preventScroll: true });
+}
+function closeChoreForm() {
+  $("#chore-form").classList.add("hidden");
+  $("#add-chore-btn").classList.remove("hidden");
+  for (const id of ["chore-err", "chore-every-err", "chore-last-err"]) $("#" + id)?.classList.add("hidden");
+  for (const sel of ["#chore-name", "#chore-every-n", "#chore-last"]) $(sel).removeAttribute("aria-invalid");
+  choreEdit = null;
+}
+$("#add-chore-btn").onclick = () => openChoreForm();
+$("#chore-cancel").onclick = closeChoreForm;
+$("#chore-save").onclick = () => {
+  const name = $("#chore-name").value.trim();
+  if (!name) {
+    let err = $("#chore-err");
+    if (!err) {
+      err = document.createElement("div"); err.id = "chore-err"; err.className = "field-err"; err.setAttribute("role", "alert");
+      err.textContent = "Donne un nom à ta tâche."; $("#chore-name").after(err);
+    }
+    err.classList.remove("hidden"); $("#chore-name").setAttribute("aria-invalid", "true");
+    return $("#chore-name").focus();
+  }
+  if (!$("#chore-every-custom").classList.contains("hidden")) {
+    const n = Number($("#chore-every-n").value);
+    if (!Number.isInteger(n) || n < 1 || n > 365) return choreFieldErr("#chore-every-n", "chore-every-err", "Indique un nombre de jours entier, entre 1 et 365.");
+    choreEvery = n;
+  }
+  $("#chore-every-err")?.classList.add("hidden");
+  let date = $("#chore-last").value || null;
+  if (date && choreEvery && date > today()) return choreFieldErr("#chore-last", "chore-last-err", "« Dernière fois » ne peut pas être dans le futur.");
+  $("#chore-last-err")?.classList.add("hidden");
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) date = null;
+  const data = { name, every: choreEvery, icon: choreIcon || guessIcon(name), last: choreEvery ? date : null, due: choreEvery ? null : date };
+  const c = choreEdit && state.chores.find((x) => x.id === choreEdit);
+  // même date : on garde « prev » pour pouvoir décocher
+  if (c) { if (c.last !== data.last) delete c.prev; Object.assign(c, data); }
+  else state.chores.push({ id: uid(), ...data });
+  save(); closeChoreForm(); renderChores();
+  toast(c ? "Tâche modifiée" : `« ${name} » ajoutée · ${everyLabel(choreEvery)}`, c ? "check" : "plus");
+};
+function choreFieldErr(sel, id, msg) {
+  let err = $("#" + id);
+  if (!err) { err = document.createElement("div"); err.id = id; err.className = "field-err"; err.setAttribute("role", "alert"); $(sel).after(err); }
+  err.textContent = msg; err.classList.remove("hidden"); $(sel).setAttribute("aria-invalid", "true"); $(sel).focus();
+}
+$("#chore-every-n").addEventListener("input", () => { $("#chore-every-err")?.classList.add("hidden"); $("#chore-every-n").removeAttribute("aria-invalid"); });
+$("#chore-last").addEventListener("input", () => { $("#chore-last-err")?.classList.add("hidden"); $("#chore-last").removeAttribute("aria-invalid"); });
+$("#chore-delete").onclick = () => {
+  const idx = state.chores.findIndex((x) => x.id === choreEdit);
+  if (idx < 0) return closeChoreForm();
+  const [c] = state.chores.splice(idx, 1);
+  archiveChore(c); save(); closeChoreForm(); renderChores();
+  toast(`« ${c.name} » supprimée`, "trash-2", () => { state.chores.splice(idx, 0, c); unarchiveChore(c); save(); renderChores(); });
+};
 
 // ---------- REPAS ----------
 function kcalByDay() {
@@ -1270,6 +1522,14 @@ $("#import-input").addEventListener("change", async (e) => {
     const { apiKey, geminiKey } = state.settings;
     // un fichier importé ne doit pas pouvoir injecter de code via une couleur ou une image
     for (const h of data.habits) if (!/^#[0-9a-f]{6}$/i.test(h.color)) h.color = COLORS[0];
+    const okDate = (d) => (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null);
+    data.chores = (Array.isArray(data.chores) ? data.chores : []).filter((c) => c && typeof c.name === "string").map((c) => ({
+      id: String(c.id || uid()), name: c.name.slice(0, 40), every: Math.min(365, Math.max(0, Math.round(Number(c.every) || 0))),
+      last: okDate(c.last), due: okDate(c.due), icon: c.icon in CHORE_ICONS ? c.icon : "calendar-check",
+    }));
+    data.choreArchive = (Array.isArray(data.choreArchive) ? data.choreArchive : []).filter((a) => a && typeof a.name === "string").slice(0, 12).map((a) => ({
+      name: a.name.slice(0, 40), every: Math.min(365, Math.max(0, Math.round(Number(a.every) || 0))), icon: a.icon in CHORE_ICONS ? a.icon : "calendar-check", at: okDate(a.at),
+    }));
     for (const m of data.meals) if (m.thumb && !/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(m.thumb)) delete m.thumb;
     Object.assign(state, data);
     state.settings = { ...data.settings, apiKey, geminiKey };
@@ -1306,6 +1566,7 @@ window.addEventListener("scroll", () => {
 function render() {
   if (!$("#tab-habits").classList.contains("hidden")) renderHabits();
   if (!$("#tab-food").classList.contains("hidden")) renderFood();
+  if (!$("#tab-chores").classList.contains("hidden")) renderChores(); else updateChoresBadge();
   if (!$("#tab-settings").classList.contains("hidden")) renderSettings();
 }
 render();
