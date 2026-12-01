@@ -826,7 +826,7 @@ async function compactMemory() {
   const c = coachState(), pinned = c.memory.filter((m) => m.pinned), loose = c.memory.filter((m) => !m.pinned);
   if (c.memory.length <= MEM_MAX) return;
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODELS[0]}:generateContent`, {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODELS.at(-1)}:generateContent`, {
       method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": state.settings.geminiKey },
       referrerPolicy: "strict-origin", credentials: "omit", cache: "no-store",
       body: JSON.stringify({
@@ -915,7 +915,8 @@ async function askCoach(question) {
   }
   if (history.length && history[history.length - 1].role === "user") history.pop(); // la question en cours est ajoutée juste après
   let lastErr;
-  for (const model of GEMINI_MODELS) {
+  for (const [n, model] of GEMINI_TRIES.entries()) {
+    if (n === GEMINI_MODELS.length) await pause(2500); // tous saturés : on souffle avant le 2e tour
     let res;
     try {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -928,7 +929,7 @@ async function askCoach(question) {
         }),
       });
     } catch { throw fail("Pas de connexion internet."); }
-    if (res.status === 404) { lastErr = fail("Modèle Gemini indisponible."); continue; }
+    if (geminiBusy(res.status)) { lastErr = fail(busyMsg(res.status)); continue; }
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       const m = String(body?.error?.message || "");
@@ -1650,7 +1651,12 @@ function cleanMeal(data) {
 
 // --- appel Gemini (vision), API REST officielle generateContent ---
 // La clé part dans un en-tête (jamais dans l'adresse, qui peut finir dans des journaux).
-const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // offre gratuite ; le 2e sert de secours
+// Offre gratuite. Si un modèle est saturé (503/500) ou introuvable (404), on passe au suivant ; puis 2e tour après une courte pause.
+const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
+const GEMINI_TRIES = [...GEMINI_MODELS, ...GEMINI_MODELS];
+const geminiBusy = (st) => st === 404 || st === 429 || st === 500 || st === 503 || st === 504; // 429 : quota propre à chaque modèle
+const busyMsg = (st) => st === 429 ? "Limite gratuite de Gemini atteinte sur tous les modèles. Réessaie dans une minute (ou demain)." : "Gemini est très demandé en ce moment (offre gratuite). Réessaie dans une minute.";
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const GEMINI_SCHEMA = {
   type: "OBJECT",
   properties: {
@@ -1669,7 +1675,8 @@ const MEAL_PROMPT = "Tu es un nutritionniste. À partir d'une photo de repas, id
 async function estimateGemini(base64Jpeg) {
   const fail = (msg) => Object.assign(new Error(msg), { userMessage: msg });
   let lastErr;
-  for (const model of GEMINI_MODELS) {
+  for (const [n, model] of GEMINI_TRIES.entries()) {
+    if (n === GEMINI_MODELS.length) await pause(2500); // tous saturés : on souffle avant le 2e tour
     let res;
     try {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -1687,7 +1694,7 @@ async function estimateGemini(base64Jpeg) {
         }),
       });
     } catch { throw fail("Pas de connexion internet."); }
-    if (res.status === 404) { lastErr = fail("Modèle Gemini indisponible."); continue; } // essaie le modèle de secours
+    if (geminiBusy(res.status)) { lastErr = fail(busyMsg(res.status)); continue; } // modèle suivant
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       const m = String(body?.error?.message || "");
