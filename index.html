@@ -45,6 +45,8 @@
   /* iOS (app installée) : si la page est plus courte que l'écran, la barre d'onglets « fixe » se place juste sous le contenu.
      La page fait donc toujours au moins la hauteur de l'écran. */
   html { min-height: 100%; }
+  /* Pas de zoom au double appui (le pincement reste possible pour l'accessibilité) */
+  html, body, button, a, input, select, textarea, label, .sq, [role="button"] { touch-action: manipulation; }
   body { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; }
   svg.lucide { width: 18px; height: 18px; stroke-width: 2; flex-shrink: 0; }
 
