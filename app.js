@@ -402,13 +402,28 @@ function everyLabel(n) {
   if (n % 7 === 0) return `toutes les ${n / 7} semaines`;
   return `tous les ${n} jours`;
 }
+// Historique : dates où la tâche a été faite (100 max). Les anciennes tâches n'ont que « last » : il compte pour 1.
+const choreHist = (c) => (c.history ||= c.last ? [c.last] : []);
+function addHist(c, k) { const hs = choreHist(c); if (!hs.includes(k)) { hs.push(k); hs.sort(); if (hs.length > 100) hs.splice(0, hs.length - 100); } }
+const delHist = (c, k) => { c.history = choreHist(c).filter((x) => x !== k); };
+// Série « à l'heure » : fois d'affilée où l'écart entre deux passages n'a pas dépassé la fréquence (+ 30 % de marge)
+function choreStreak(c) {
+  const hs = choreHist(c); if (!c.every || !hs.length) return 0;
+  const tol = c.every + Math.max(1, Math.round(c.every * 0.3));
+  if (dayDiff(hs[hs.length - 1], today()) > tol) return 0; // en retard au-delà de la marge : série cassée
+  let n = 1;
+  for (let i = hs.length - 1; i > 0 && dayDiff(hs[i - 1], hs[i]) <= tol; i--) n++;
+  return n;
+}
 function choreInfo(c) {
   const t = today();
-  const next = c.every ? (c.last ? plusDays(c.last, c.every) : t) : (c.due || t);
+  let next = c.every ? (c.last ? plusDays(c.last, c.every) : t) : (c.due || t);
+  if (c.snooze && c.snooze > next) next = c.snooze; // reportée
   const left = dayDiff(t, next);
   const doneToday = c.every > 0 && c.last === t;
+  const snoozed = !!(c.snooze && c.snooze >= t && next === c.snooze);
   const progress = c.every && c.last ? Math.min(1, Math.max(0, dayDiff(c.last, t) / c.every)) : c.every ? 1 : 0;
-  return { next, left, doneToday, progress };
+  return { next, left, doneToday, progress: snoozed ? Math.min(progress, 0.95) : progress, snoozed };
 }
 const choreTodo = () => state.chores.filter((c) => { const i = choreInfo(c); return i.left <= 0 && !i.doneToday; });
 function updateChoresBadge() {
@@ -464,23 +479,29 @@ function choreRow(c, i) {
   row.style.setProperty("--tile", i.left < 0 && !i.doneToday ? "#ff3b30" : color);
   const when = i.doneToday ? `Fait · prochaine fois ${i.next === plusDays(today(), 1) ? "demain" : `dans ${c.every} jours`}`
     : i.left < 0 ? `En retard de ${-i.left} jour${i.left < -1 ? "s" : ""}`
-    : i.left === 0 ? "À faire aujourd'hui" : i.left === 1 ? "Demain"
+    : i.left === 0 ? "À faire aujourd'hui" : i.left === 1 ? (i.snoozed ? "Reportée à demain" : "Demain")
     : i.left < 14 ? `Dans ${i.left} jours` : i.left < 60 ? `Dans ${Math.round(i.left / 7)} semaines`
     : i.left < 330 ? `Dans ${Math.round(i.left / 30)} mois` : "Dans 1 an";
   const cls = i.doneToday ? "" : i.left < 0 ? " late" : i.left === 0 ? " today" : "";
   // Fréquence courte, affichée seulement quand l'état n'est pas urgent (une seule ligne, même sur petit écran)
   const freq = !c.every ? "une fois" : c.every === 1 ? "chaque jour" : c.every === 7 ? "chaque semaine" : c.every === 30 ? "chaque mois" : `tous les ${c.every} j`;
   const meta = cls || i.doneToday ? when : `${when}<span class="chore-freq"> · ${freq}</span>`;
+  const streak = choreStreak(c);
+  const due = i.left <= 0 && !i.doneToday;
   row.innerHTML = `<span class="chore-tile" style="background:${color}" aria-hidden="true">${ic(c.icon in CHORE_ICONS ? c.icon : "calendar-check")}</span>
-    <button class="chore-main" type="button" aria-label="Modifier ${esc(c.name)}, ${when}, ${everyLabel(c.every)}">
-      <div class="chore-name">${esc(c.name)}</div>
+    <div class="chore-body">
+    <button class="chore-main" type="button" aria-label="Modifier ${esc(c.name)}, ${when}, ${everyLabel(c.every)}${streak >= 2 ? `, série de ${streak}` : ""}">
+      <div class="chore-name">${esc(c.name)}${streak >= 2 ? `<span class="chore-streak" aria-hidden="true">${ic("flame")}${streak}</span>` : ""}</div>
       <div class="chore-meta${cls}">${meta}</div>
       ${c.every && !i.doneToday ? `<div class="chore-bar" aria-hidden="true"><div style="width:${Math.round(i.progress * 100)}%"></div></div>` : ""}
     </button>
+    ${due ? `<button class="pill chore-snooze" type="button" aria-label="Reporter ${esc(c.name)} à demain">${ic("clock")}Reporter à demain</button>` : ""}
+    </div>
     <button class="check ${i.doneToday ? "on" : ""}" type="button" style="${i.doneToday ? `background:${color};border-color:${color}` : ""}"
       aria-pressed="${i.doneToday}" aria-label="${esc(c.name)} : ${i.doneToday ? "annuler, pas encore fait" : "fait aujourd'hui"}">${ic("check")}</button>`;
   row.querySelector(".chore-main").addEventListener("click", () => openChoreForm(c));
   row.querySelector(".check").addEventListener("click", () => toggleChore(c.id));
+  row.querySelector(".chore-snooze")?.addEventListener("click", () => snoozeChore(c.id));
   return row;
 }
 // Mémoire des tâches retirées (supprimées ou « une fois » terminées) : elles reviennent dans « À reprendre »
@@ -502,15 +523,24 @@ function toggleChore(id) {
   }
   if (c.last === t) { // décocher : on revient à la date d'avant
     $("#toast").classList.remove("show");
-    c.last = c.prev ?? null; delete c.prev; save(); renderChores();
+    c.last = c.prev ?? null; delete c.prev; delHist(c, t); save(); renderChores();
     return;
   }
-  const before = c.last;
-  c.prev = c.last; c.last = t; save(); renderChores(); navigator.vibrate?.(15);
-  toast(`${c.name} · à refaire ${c.every === 1 ? "demain" : `dans ${c.every} jours`}`, "check", () => {
-    c.last = before; delete c.prev; save(); renderChores();
+  const before = c.last, snoozeBefore = c.snooze;
+  c.prev = c.last; c.last = t; delete c.snooze; addHist(c, t); save(); renderChores(); navigator.vibrate?.(15);
+  const count = choreHist(c).length, streak = choreStreak(c);
+  const extra = streak >= 3 ? `${streak} fois à l'heure d'affilée` : count >= 2 ? `${count}e fois` : "";
+  toast(`${c.name} · ${extra ? extra + " · " : ""}à refaire ${c.every === 1 ? "demain" : `dans ${c.every} jours`}`, streak >= 3 ? "flame" : "check", () => {
+    c.last = before; delete c.prev; delHist(c, t); if (snoozeBefore) c.snooze = snoozeBefore; save(); renderChores();
   });
   choreCelebrate();
+}
+function snoozeChore(id) {
+  const c = state.chores.find((x) => x.id === id); if (!c) return;
+  const before = { snooze: c.snooze, due: c.due }, tomorrow = plusDays(today(), 1);
+  if (c.every) c.snooze = tomorrow; else c.due = tomorrow;
+  save(); renderChores();
+  toast(`« ${c.name} » reportée à demain`, "clock", () => { c.snooze = before.snooze; c.due = before.due; if (!c.snooze) delete c.snooze; save(); renderChores(); });
 }
 function choreCelebrate() {
   if (state.chores.length && !choreTodo().length && state.chores.some((c) => c.last === today() || !c.every))
@@ -560,12 +590,32 @@ function openChoreForm(c = null) {
   $("#chore-delete").classList.toggle("hidden", !c);
   $("#chore-name").value = c ? c.name : "";
   $("#chore-last").value = c ? (c.every ? c.last || "" : c.due || "") : "";
-  renderChoreEvery(); renderChoreIcons();
+  renderChoreEvery(); renderChoreIcons(); renderChoreHistory(c);
   $("#chore-list").before($("#chore-form")); // juste sous le titre, visible tout de suite
   $("#chore-form").classList.remove("hidden");
   $("#add-chore-btn").classList.add("hidden");
   $("#chore-form").scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   if (!c) $("#chore-name").focus({ preventScroll: true });
+}
+function renderChoreHistory(c) {
+  const box = $("#chore-history");
+  if (!c || !c.every) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  const hs = new Set(choreHist(c)), n = hs.size, streak = choreStreak(c);
+  const color = CHORE_ICONS[c.icon] || "#30b0c7";
+  // 12 semaines, colonnes = semaines (lundi en haut), la plus récente à droite, comme les habitudes
+  const end = new Date(); end.setHours(12, 0, 0, 0);
+  const start = addDays(end, -((end.getDay() + 6) % 7) - 7 * 11);
+  let sq = "";
+  for (let d = new Date(start); d <= end; d = addDays(d, 1)) {
+    const k = key(d);
+    sq += `<span class="hq${hs.has(k) ? " on" : ""}${k === today() ? " today" : ""}" title="${k}"></span>`;
+  }
+  const first = choreHist(c)[0];
+  box.innerHTML = `<label class="field">Historique</label>
+    <div class="hist-stats"><div><b>${n}</b><span>fois</span></div><div><b>${streak}</b><span>à l'heure d'affilée</span></div>${first ? `<div><b class="sm">${new Date(first + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</b><span>1re fois</span></div>` : ""}</div>
+    <div class="hist-grid" style="--tile:${color}" role="img" aria-label="${n} fois notées, dont ${[...hs].filter((k) => dayDiff(k, today()) < 84).length} sur les 12 dernières semaines">${sq}</div>
+    ${n ? "" : `<div class="hint">Coche la tâche pour commencer son historique.</div>`}`;
+  box.classList.remove("hidden");
 }
 function closeChoreForm() {
   $("#chore-form").classList.add("hidden");
@@ -600,8 +650,8 @@ $("#chore-save").onclick = () => {
   const data = { name, every: choreEvery, icon: choreIcon || guessIcon(name), last: choreEvery ? date : null, due: choreEvery ? null : date };
   const c = choreEdit && state.chores.find((x) => x.id === choreEdit);
   // même date : on garde « prev » pour pouvoir décocher
-  if (c) { if (c.last !== data.last) delete c.prev; Object.assign(c, data); }
-  else state.chores.push({ id: uid(), ...data });
+  if (c) { if (c.last !== data.last) { delete c.prev; if (data.last) addHist(c, data.last); } Object.assign(c, data); }
+  else state.chores.push({ id: uid(), ...data, history: data.last ? [data.last] : [] });
   save(); closeChoreForm(); renderChores();
   toast(c ? "Tâche modifiée" : `« ${name} » ajoutée · ${everyLabel(choreEvery)}`, c ? "check" : "plus");
 };
@@ -1526,6 +1576,7 @@ $("#import-input").addEventListener("change", async (e) => {
     data.chores = (Array.isArray(data.chores) ? data.chores : []).filter((c) => c && typeof c.name === "string").map((c) => ({
       id: String(c.id || uid()), name: c.name.slice(0, 40), every: Math.min(365, Math.max(0, Math.round(Number(c.every) || 0))),
       last: okDate(c.last), due: okDate(c.due), icon: c.icon in CHORE_ICONS ? c.icon : "calendar-check",
+      history: (Array.isArray(c.history) ? c.history : []).map(okDate).filter(Boolean).sort().slice(-100), ...(okDate(c.snooze) ? { snooze: okDate(c.snooze) } : {}),
     }));
     data.choreArchive = (Array.isArray(data.choreArchive) ? data.choreArchive : []).filter((a) => a && typeof a.name === "string").slice(0, 12).map((a) => ({
       name: a.name.slice(0, 40), every: Math.min(365, Math.max(0, Math.round(Number(a.every) || 0))), icon: a.icon in CHORE_ICONS ? a.icon : "calendar-check", at: okDate(a.at),
