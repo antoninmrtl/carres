@@ -60,7 +60,8 @@ Deux choix dans **Réglages → Photo → kcal** :
 2. Colle la clé dans l'app : **Réglages → Gemini · gratuit → Clé API Gemini → Enregistrer**.
 3. **Sécurise la clé** (recommandé) : sur **https://console.cloud.google.com/apis/credentials**, ouvre la clé puis :
    - *Restrictions relatives aux API* : coche seulement **Generative Language API** (la clé ne pourra servir à rien d'autre) ;
-   - *Restrictions relatives aux applications* : **Sites Web**, ajoute `https://tracker.amartel.website/*`. Ainsi, même copiée, ta clé ne fonctionnera pas depuis un autre site.
+   - *Restrictions relatives aux applications* : **Sites Web**, ajoute `https://tracker.amartel.website/*`, si l'option est proposée. Elle est grisée pour les clés AI Studio liées à un « compte de service » : dans ce cas, laisse « Aucun ».
+   - **N'active jamais la facturation** sur ce projet : sans facturation, une clé volée ne peut rien te coûter. Au pire, elle consomme ton quota gratuit. En cas de doute, supprime la clé dans AI Studio et crée-en une nouvelle.
 
 Sur l'offre gratuite, Google peut utiliser tes photos pour améliorer ses modèles, et le nombre d'analyses par jour est limité.
 
