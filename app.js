@@ -903,7 +903,11 @@ const COACH_PROMPT = "Tu es le coach santé de l'utilisateur dans son app « Car
   "et conseille un médecin en cas de douleur, blessure ou symptôme. Ne pose pas de diagnostic. " +
   "Dans « a_retenir », mets seulement les faits durables et nouveaux que l'utilisateur vient de dire sur lui (sport pratiqué, blessure, objectif, préférence, contrainte), formulés en une phrase courte ; sinon liste vide.";
 const COACH_SCHEMA = { type: "OBJECT", properties: { reponse: { type: "STRING" }, a_retenir: { type: "ARRAY", items: { type: "STRING" } } }, required: ["reponse", "a_retenir"] };
-async function askCoach(question) {
+// Coach : modèle léger d abord (rapide). « Précis » (réglage ou demande dans le message) : le plus gros modèle d abord.
+const WANTS_BIG = /(gros|grand|meilleur|puissant|intelligent)\s+mod[eè]le|mod[eè]le\s+(le\s+)?(plus\s+)?(gros|puissant|intelligent|pr[eé]cis)|r[eé]fl[eé]chis\s+bien|mode\s+pr[eé]cis/i;
+async function askCoach(question, precise = false) {
+  const order = precise ? GEMINI_MODELS : [...GEMINI_MODELS].reverse();
+  const tries = [...order, ...order];
   const fail = (msg) => Object.assign(new Error(msg), { userMessage: msg });
   // Historique valide pour Gemini : sans les erreurs, alternance user/model, commence par l'utilisateur
   const history = [];
@@ -915,7 +919,7 @@ async function askCoach(question) {
   }
   if (history.length && history[history.length - 1].role === "user") history.pop(); // la question en cours est ajoutée juste après
   let lastErr;
-  for (const [n, model] of GEMINI_TRIES.entries()) {
+  for (const [n, model] of tries.entries()) {
     if (n === GEMINI_MODELS.length) await pause(2500); // tous saturés : on souffle avant le 2e tour
     let res;
     try {
@@ -940,6 +944,7 @@ async function askCoach(question) {
     const text = (body?.candidates?.[0]?.content?.parts || []).map((x) => x.text || "").join("");
     let data; try { data = JSON.parse(text); } catch { const why = body?.candidates?.[0]?.finishReason || body?.promptFeedback?.blockReason || "vide"; throw fail(`Réponse illisible (${String(why).slice(0, 40)}). Réessaie.`); }
     return {
+      model,
       reponse: String(data?.reponse || "").slice(0, 3000).trim() || "Je n'ai pas de réponse pour l'instant.",
       a_retenir: (Array.isArray(data?.a_retenir) ? data.a_retenir : []).map((x) => String(x).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 160)).filter(Boolean).slice(0, 3),
     };
@@ -955,8 +960,9 @@ function renderCoach() {
   $("#coach-nokey").classList.toggle("hidden", hasKey);
   $("#coach-form").classList.toggle("hidden", !hasKey);
   $("#coach-quick").classList.toggle("hidden", !hasKey || coachBusy);
+  document.querySelectorAll("#coach-mode button").forEach((b) => { const on = (b.dataset.v === "precise") === !!state.settings.coachPrecise; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
   box.innerHTML = !c.messages.length ? `<div class="coach-empty">${ic("sparkles")}<div>Ton coach voit tes repas, tes habitudes (sport compris), tes jeûnes et ton poids. Demande-lui un bilan ou parle-lui de toi : il retient l'essentiel.</div></div>`
-    : c.messages.map((m) => `<div class="bubble ${m.role}">${m.role === "user" ? esc(m.text) : coachFmt(m.text)}${m.saved?.length ? `<div class="mem-note">${ic("bookmark")}Retenu : ${m.saved.map(esc).join(" · ")}</div>` : ""}</div>`).join("")
+    : c.messages.map((m) => `<div class="bubble ${m.role}">${m.role === "user" ? esc(m.text) : coachFmt(m.text)}${m.model ? `<div class="model-note">${m.model.includes("lite") ? "Rapide" : "Précis"} · ${esc(m.model)}</div>` : ""}${m.saved?.length ? `<div class="mem-note">${ic("bookmark")}Retenu : ${m.saved.map(esc).join(" · ")}</div>` : ""}</div>`).join("")
       + (coachBusy ? `<div class="bubble ai typing" aria-label="Le coach écrit">${ic("loader-circle", "spin")}Le coach réfléchit…</div>` : "");
   icons();
 }
@@ -967,12 +973,13 @@ async function sendCoach(text) {
   c.messages.push({ role: "user", text, at: Date.now() });
   coachBusy = true; $("#coach-input").value = ""; save(); renderCoach(); scrollCoach();
   try {
-    const r = await askCoach(text);
+    const precise = state.settings.coachPrecise || WANTS_BIG.test(text);
+    const r = await askCoach(text, precise);
     const known = new Set(c.memory.map((m) => norm(m.text)));
     const saved = r.a_retenir.filter((x) => !known.has(norm(x)));
     for (const x of saved) c.memory.push({ text: x, at: today() });
     if (c.memory.length > MEM_MAX) await compactMemory();
-    c.messages.push({ role: "ai", text: r.reponse, saved, at: Date.now() });
+    c.messages.push({ role: "ai", text: r.reponse, saved, at: Date.now(), model: r.model });
   } catch (e) {
     c.messages.push({ role: "ai", text: "Erreur : " + (e.userMessage || "Erreur inattendue."), at: Date.now(), error: true });
   }
@@ -982,6 +989,7 @@ async function sendCoach(text) {
 const scrollCoach = () => requestAnimationFrame(() => $("#coach-msgs").lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" }));
 $("#coach-form").addEventListener("submit", (e) => { e.preventDefault(); sendCoach($("#coach-input").value); });
 $("#coach-quick").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) sendCoach(b.textContent); });
+$("#coach-mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; state.settings.coachPrecise = b.dataset.v === "precise"; save(); renderCoach(); });
 $("#coach-clear").onclick = () => {
   const c = coachState(); if (!c.messages.length) return;
   const old = c.messages; c.messages = []; save(); renderCoach();

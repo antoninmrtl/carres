@@ -205,6 +205,8 @@
   .coach-empty { text-align: center; color: var(--muted-fg); padding: 18px 12px; font-size: 15px; line-height: 1.45; }
   .coach-empty svg.lucide { width: 32px; height: 32px; color: #af52de; margin-bottom: 6px; }
   .coach-quick { margin-bottom: 10px; }
+  .coach-mode { margin-bottom: 12px; }
+  .model-note { margin-top: 6px; font-size: 11px; color: #8e8e93; }
   .coach-quick .chip { background: #fff !important; box-shadow: 0 0 0 .5px rgba(0,0,0,.08); text-align: left; }
   .coach-form { display: flex; gap: 8px; align-items: flex-end; }
   .coach-form textarea { resize: none; min-height: 44px; max-height: 140px; background: #fff; }
@@ -490,6 +492,10 @@
     <button class="btn btn-ghost btn-icon" id="coach-clear" type="button" aria-label="Effacer la conversation"><i data-lucide="message-square-x"></i></button></header>
   <div class="card hidden" id="coach-nokey"><div class="hint" style="margin:0">Ajoute ta clé Gemini dans <b>Réglages → Photo → kcal → Gemini</b> pour parler au coach.</div></div>
   <div id="coach-msgs" class="coach-msgs" aria-live="polite"></div>
+  <div class="seg seg2 coach-mode" id="coach-mode" role="group" aria-label="Vitesse du coach">
+    <button type="button" data-v="fast">Rapide</button>
+    <button type="button" data-v="precise">Précis</button>
+  </div>
   <div class="chips coach-quick" id="coach-quick">
     <button class="chip" type="button">Fais-moi un bilan de ma semaine</button>
     <button class="chip" type="button">Que penses-tu de mon alimentation ?</button>
