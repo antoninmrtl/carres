@@ -123,6 +123,17 @@ html[data-theme="apple"] #tab-food .stat, html[data-theme="apple"] #tab-food .ba
 .ring .val { stroke: url(#ringGrad); transition: stroke-dashoffset .9s var(--spring); }
 .ring-num { font-size: 34px; font-weight: 700; letter-spacing: -1px; font-variant-numeric: tabular-nums; line-height: 1; color: var(--sys-pink); }
 .ring-sub { font-size: 15px; color: var(--muted-fg); margin-top: 4px; }
+/* Protéines, à droite des kcal */
+.prot-col { margin-left: auto; text-align: right; min-width: 0; }
+.prot-cap { font-size: 13px; font-weight: 600; color: var(--muted-fg); margin-bottom: 2px; }
+.prot-num { font-size: 28px; font-weight: 700; letter-spacing: -.8px; font-variant-numeric: tabular-nums; line-height: 1; color: var(--sys-blue); white-space: nowrap; }
+.prot-num small { font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.prot-col .ring-sub { white-space: nowrap; }
+.prot-bar { width: 72px; height: 6px; margin: 8px 0 0 auto; border-radius: 99px; background: rgba(0,113,227,.14); overflow: hidden; }
+.prot-bar > div { height: 100%; width: 0; border-radius: 99px; background: var(--sys-blue); transition: width .9s var(--spring), background .3s; }
+.prot-col.done .prot-num { color: var(--sys-green); }
+.prot-col.done .prot-bar > div { background: var(--sys-green); }
+@media (max-width: 360px) { html[data-theme="apple"] .ring-wrap { gap: 12px; } .ring { width: 96px; height: 96px; } .ring-num { font-size: 30px; } .prot-num { font-size: 24px; } .ring-sub { font-size: 13px; white-space: nowrap; } }
 
 /* ---------- Analyse du repas en feuille (sheet) ---------- */
 .sheet-dim { display: none; }

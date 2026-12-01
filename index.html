@@ -538,7 +538,7 @@
   </header>
   <div class="card">
     <div class="meta">Aujourd'hui</div>
-    <div class="stat"><div class="big" id="kcal-today">0</div><div class="meta" id="kcal-goal-label"></div></div>
+    <div class="stat"><div class="big" id="kcal-today">0</div><div class="meta" id="kcal-goal-label"></div><div class="meta" id="prot-line" style="margin-left:auto"></div></div>
     <!-- Anneau d'activité (affiché dans le style Apple) -->
     <div class="ring-wrap">
       <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
@@ -547,6 +547,12 @@
         <circle class="val" id="ring-val" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="314.16"/>
       </svg>
       <div><div class="ring-num" id="ring-num">0</div><div class="ring-sub" id="ring-sub">/ 2200 kcal</div></div>
+      <div class="prot-col" aria-label="Protéines du jour">
+        <div class="prot-cap">Protéines</div>
+        <div class="prot-num"><span id="prot-num">0</span><small> g</small></div>
+        <div class="ring-sub" id="prot-sub">/ 120 g</div>
+        <div class="prot-bar"><div id="prot-bar"></div></div>
+      </div>
     </div>
     <div class="bar"><div id="kcal-bar" style="width:0%"></div></div>
     <div class="grid" id="kcal-grid"></div>
@@ -590,7 +596,7 @@
       <div id="items"></div>
       <button class="btn btn-ghost btn-sm" id="add-item" style="padding-left:0"><i data-lucide="plus"></i>Saisie libre (nom + kcal)</button>
       <label class="fav-row"><span class="grow">Ajouter aux favoris</span><input type="checkbox" class="switch" role="switch" id="fav-toggle"></label>
-      <div class="total-row"><span class="meta">Total</span><div class="kcal"><span id="analysis-total">0</span> kcal</div></div>
+      <div class="total-row"><span class="meta">Total</span><div class="kcal"><span id="analysis-total">0</span> kcal<span class="meta" id="analysis-prot" style="display:inline"></span></div></div>
       <button class="btn btn-ghost btn-block hidden" id="delete-meal" style="color:var(--danger);margin-top:8px">Supprimer ce repas</button>
       <div class="hint source">Aliments : table Ciqual 2025 (Anses, licence Etalab 2.0). Produits de marque : Open Food Facts (licence ODbL).</div>
     </div>
@@ -643,6 +649,8 @@
     <div class="hint key-safe"><i data-lucide="shield-check"></i><span>Ta clé reste sur cet iPhone : jamais dans le code publié, jamais dans l'export, envoyée seulement à Google ou Anthropic.</span></div>
     <label class="field" for="kcal-goal">Objectif kcal par jour</label>
     <input id="kcal-goal" type="number" inputmode="numeric" min="800" max="6000">
+    <label class="field" for="prot-goal">Objectif protéines par jour <span class="opt">en grammes</span></label>
+    <input id="prot-goal" type="number" inputmode="numeric" min="30" max="400" placeholder="Rempli par le calculateur">
     <button class="btn btn-primary btn-block" id="save-settings" style="margin-top:16px">Enregistrer</button>
   </div>
   <div class="section-title">Calculer mon objectif</div>

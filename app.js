@@ -1060,6 +1060,10 @@ function renderWeek() {
 }
 
 // ---------- REPAS ----------
+const r1 = (x) => Math.round(x * 10) / 10; // protéines au dixième de gramme
+// Objectif protéines : réglé (Réglages ou calculateur), sinon 1,6 g/kg si le poids est connu
+const protGoal = () => Number(state.settings.protGoal) || (state.settings.profile?.weight ? Math.round(state.settings.profile.weight * 1.6 / 5) * 5 : 100);
+const mealProt = (m) => r1((m.items || []).reduce((s, i) => s + (Number(i.prot) || 0), 0));
 function kcalByDay() {
   const m = {};
   for (const meal of state.meals) m[meal.day] = (m[meal.day] || 0) + meal.kcal;
@@ -1099,6 +1103,12 @@ function renderFood() {
   $("#ring-val").style.strokeDashoffset = C * (1 - Math.min(1, k / goal));
   $("#ring-num").textContent = k;
   $("#ring-sub").textContent = `/ ${goal} kcal`;
+  const pg = protGoal(), pt = Math.round(state.meals.filter((m) => m.day === t).reduce((s, m) => s + mealProt(m), 0));
+  $("#prot-num").textContent = pt;
+  $("#prot-sub").textContent = `/ ${pg} g`;
+  $("#prot-bar").style.width = Math.min(100, (pt / pg) * 100) + "%";
+  document.querySelector(".prot-col").classList.toggle("done", pt >= pg);
+  $("#prot-line").textContent = `Protéines ${pt} / ${pg} g`;
   $("#kcal-bar").style.background = k > goal ? "#ff9f0a" : "var(--accent)";
   const counts = mealsByDay();
   const st = notedStreak(counts);
@@ -1215,7 +1225,7 @@ $("#photo-input").addEventListener("change", async (e) => {
     setStatus(`<div class="status">${ic("sparkles")}Estimation ${res.confiance === "elevee" ? "plutôt fiable" : res.confiance === "moyenne" ? "approximative" : "incertaine"}. Corrige si besoin.</div>`);
     draft.title = res.titre || draft.title;
     $("#meal-title").value = draft.title;
-    for (const a of res.aliments) draft.items.push({ nom: a.quantite ? `${a.nom} (${a.quantite})` : a.nom, kcal: a.kcal, g: parseGrams(a.quantite) });
+    for (const a of res.aliments) draft.items.push({ nom: a.quantite ? `${a.nom} (${a.quantite})` : a.nom, kcal: a.kcal, g: parseGrams(a.quantite), prot: a.prot });
     renderItems();
   } catch (err) {
     console.error(err);
@@ -1396,6 +1406,7 @@ function searchOFF(q) {
       offResults = (j.hits || []).map((p) => ({
         nom: String(p.product_name_fr || p.product_name || "").trim().replace(/^./, (c) => c.toUpperCase()), marque: brand(p.brands),
         k100: Math.round(kcalOf(p.nutriments)), portion: Math.round(Number(p.serving_quantity)) || null, off: true,
+        p100: Number.isFinite(Number(p.nutriments?.proteins_100g)) ? r1(Math.min(100, Math.max(0, Number(p.nutriments.proteins_100g)))) : null,
       })).filter((p) => {
         const k = norm(p.nom + "|" + p.marque);
         if (!p.nom || !p.marque || (p.nom.match(/[a-zà-ÿ]/gi) || []).length < 3 || !(p.k100 > 0 && p.k100 <= 900) || seen.has(k)) return false;
@@ -1474,7 +1485,7 @@ function renderResults() {
     const rec = recents();
     if (rec.length) {
       const list = section(box, "history", "Aliments récents");
-      for (const it of rec) list.appendChild(foodRow(esc(it.nom), `${it.g} g · ${it.kcal} kcal`, () => openQty({ nom: it.nom, k100: it.k100, defaultG: it.g })));
+      for (const it of rec) list.appendChild(foodRow(esc(it.nom), `${it.g} g · ${it.kcal} kcal`, () => openQty({ nom: it.nom, k100: it.k100, p100: it.p100, defaultG: it.g })));
     }
     if (!state.favorites.length && !rec.length && !rm.length)
       box.innerHTML = `<div class="res-empty">Cherche par exemple « pâtes », « pomme » ou une marque. Tes favoris et tes aliments récents apparaîtront ici.</div>`;
@@ -1505,7 +1516,7 @@ function renderResults() {
     const showBrand = p.marque && flat(p.marque) !== flat(p.nom);
     const label = esc(p.nom) + (showBrand ? ` <span class="meta" style="display:inline">· ${esc(p.marque)}</span>` : "");
     plist.appendChild(foodRow(label, `${p.k100} kcal / 100 g${p.portion ? ` · portion ${p.portion} g` : ""}`,
-      () => openQty({ nom: showBrand ? `${p.nom} (${p.marque})` : p.nom, k100: p.k100, portion: p.portion })));
+      () => openQty({ nom: showBrand ? `${p.nom} (${p.marque})` : p.nom, k100: p.k100, p100: p.p100, portion: p.portion })));
   }
   icons();
 }
@@ -1541,7 +1552,8 @@ function openQty(f) {
   $("#qty-add").onclick = () => {
     const g = Math.round(Number(gIn.value) || 0);
     if (!(g > 0)) { toast("Indique une quantité en grammes", "circle-alert"); return gIn.focus(); }
-    draft.items.push({ nom: f.nom, g, kcal: Math.round(f.k100 * g / 100), k100: f.k100 });
+    const p100 = f.p100 ?? f.p; // Ciqual : f.p ; Open Food Facts et récents : f.p100
+    draft.items.push({ nom: f.nom, g, kcal: Math.round(f.k100 * g / 100), k100: f.k100, ...(p100 != null ? { p100, prot: r1(p100 * g / 100) } : {}) });
     closeQty();
     $("#food-q").value = ""; searchOFF(""); renderResults();
     renderItems();
@@ -1607,7 +1619,7 @@ function renderItems() {
     const nameIn = row.querySelector(".it-name"), gIn = row.querySelector(".it-g"), kcalIn = row.querySelector(".it-k");
     if (nameIn) nameIn.oninput = () => { it.nom = nameIn.value; };
     for (const el of [gIn, kcalIn]) el.addEventListener("focus", () => el.select());
-    gIn.oninput = () => { it.g = Math.max(0, Math.round(Number(gIn.value) || 0)); it.kcal = Math.round(it.k100 * it.g / 100); kcalIn.value = it.kcal; updateTotal(); };
+    gIn.oninput = () => { it.g = Math.max(0, Math.round(Number(gIn.value) || 0)); it.kcal = Math.round(it.k100 * it.g / 100); if (it.p100 != null) it.prot = r1(it.p100 * it.g / 100); kcalIn.value = it.kcal; updateTotal(); };
     kcalIn.oninput = () => {
       it.kcal = Math.max(0, Math.round(Number(kcalIn.value) || 0));
       if (Number(kcalIn.value) < 0) kcalIn.value = it.kcal || "";
@@ -1619,7 +1631,7 @@ function renderItems() {
   updateTotal();
   icons();
 }
-function updateTotal() { const t = draft.items.reduce((s, i) => s + (Number(i.kcal) || 0), 0); $("#analysis-total").textContent = t; $("#save-total").textContent = t.toLocaleString("fr-FR"); }
+function updateTotal() { const t = draft.items.reduce((s, i) => s + (Number(i.kcal) || 0), 0); $("#analysis-total").textContent = t; $("#save-total").textContent = t.toLocaleString("fr-FR"); const p = Math.round(draft.items.reduce((s, i) => s + (Number(i.prot) || 0), 0)); $("#analysis-prot").textContent = p ? ` · ${p} g de protéines` : ""; }
 $("#add-item").onclick = () => {
   draft.items.push({ nom: "", kcal: 0, custom: true }); renderItems();
   const ins = $("#items").querySelectorAll(".item"); ins[ins.length - 1]?.querySelector("input")?.focus();
@@ -1662,8 +1674,9 @@ const MEAL_SCHEMA = {
           nom: { type: "string" },
           quantite: { type: "string", description: "Portion estimée, ex. '150 g' ou '1 bol'" },
           kcal: { type: "integer" },
+          proteines: { type: "integer", description: "Protéines en grammes pour cette portion" },
         },
-        required: ["nom", "quantite", "kcal"],
+        required: ["nom", "quantite", "kcal", "proteines"],
         additionalProperties: false,
       },
     },
@@ -1721,7 +1734,7 @@ const aiName = () => (aiProvider() === "gemini" ? "Gemini" : "Claude");
 function cleanMeal(data) {
   const txt = (v, max) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max);
   const aliments = (Array.isArray(data?.aliments) ? data.aliments : []).slice(0, 25)
-    .map((a) => ({ nom: txt(a?.nom, 80), quantite: txt(a?.quantite, 40), kcal: Math.min(5000, Math.max(0, Math.round(Number(a?.kcal) || 0))) }))
+    .map((a) => ({ nom: txt(a?.nom, 80), quantite: txt(a?.quantite, 40), kcal: Math.min(5000, Math.max(0, Math.round(Number(a?.kcal) || 0))), prot: Math.min(500, Math.max(0, Math.round(Number(a?.proteines) || 0))) }))
     .filter((a) => a.nom);
   if (!aliments.length) throw Object.assign(new Error("empty"), { userMessage: "Aucun aliment détecté sur la photo." });
   const confiance = ["faible", "moyenne", "elevee"].includes(data?.confiance) ? data.confiance : "faible";
@@ -1742,7 +1755,8 @@ const GEMINI_SCHEMA = {
     titre: { type: "STRING", description: "Nom court du repas, en français" },
     aliments: { type: "ARRAY", items: { type: "OBJECT", properties: {
       nom: { type: "STRING" }, quantite: { type: "STRING", description: "Portion estimée, ex. '150 g' ou '1 bol'" }, kcal: { type: "INTEGER" },
-    }, required: ["nom", "quantite", "kcal"] } },
+      proteines: { type: "INTEGER", description: "Protéines en grammes pour cette portion" },
+    }, required: ["nom", "quantite", "kcal", "proteines"] } },
     confiance: { type: "STRING", enum: ["faible", "moyenne", "elevee"] },
   },
   required: ["titre", "aliments", "confiance"],
@@ -1797,6 +1811,7 @@ function renderSettings() {
   $("#gemini-key").value = state.settings.geminiKey || "";
   renderAiSeg();
   $("#kcal-goal").value = state.settings.kcalGoal || 2200;
+  $("#prot-goal").value = state.settings.protGoal || "";
   fillCalc(); renderWeights(); renderCoachMemory();
   const box = $("#habit-admin"); box.innerHTML = state.habits.length ? "" : `<div class="empty">Aucune habitude.</div>`;
   state.habits.forEach((h, i) => {
@@ -1820,6 +1835,9 @@ $("#save-settings").onclick = () => {
   state.settings.kcalGoal = Math.max(800, Math.min(6000, asked));
   if (asked !== state.settings.kcalGoal) toast(`Objectif ajusté à ${state.settings.kcalGoal} kcal (entre 800 et 6000)`, "circle-alert");
   $("#kcal-goal").value = state.settings.kcalGoal;
+  const pAsk = Math.round(Number($("#prot-goal").value));
+  if (pAsk > 0) state.settings.protGoal = Math.max(30, Math.min(400, pAsk)); else delete state.settings.protGoal;
+  $("#prot-goal").value = state.settings.protGoal || "";
   save(); renderCalc(); if (asked === state.settings.kcalGoal) toast("Réglages enregistrés");
 };
 function renderAiSeg() {
@@ -1945,10 +1963,13 @@ function renderCalc() {
     <div class="calc-src">Estimation (${r.formula}) juste à ±10 % pour la plupart des gens. Pèse-toi 3 à 4 matins par semaine : si au bout de 2 à 3 semaines la tendance ne suit pas, ajuste de 100 à 150 kcal.</div>`;
   icons();
   $("#calc-apply").onclick = () => {
-    const prev = state.settings.kcalGoal;
-    state.settings.kcalGoal = r.target; save();
-    $("#kcal-goal").value = r.target; renderFood(); renderCalc();
-    toast(`Objectif : ${n(r.target)} kcal par jour`, "target", () => { state.settings.kcalGoal = prev; save(); $("#kcal-goal").value = prev; renderFood(); renderCalc(); });
+    const prev = state.settings.kcalGoal, prevP = state.settings.protGoal;
+    state.settings.kcalGoal = r.target; state.settings.protGoal = r.prot[0]; save();
+    $("#kcal-goal").value = r.target; $("#prot-goal").value = r.prot[0]; renderFood(); renderCalc();
+    toast(`Objectif : ${n(r.target)} kcal et ${r.prot[0]} g de protéines`, "target", () => {
+      state.settings.kcalGoal = prev; if (prevP) state.settings.protGoal = prevP; else delete state.settings.protGoal;
+      save(); $("#kcal-goal").value = prev; $("#prot-goal").value = prevP || ""; renderFood(); renderCalc();
+    });
   };
 }
 function fillCalc() {
@@ -1988,6 +2009,8 @@ $("#import-input").addEventListener("change", async (e) => {
     const txt = (v, n) => String(v ?? "").slice(0, n);
     const cleanItems = (its) => (Array.isArray(its) ? its : []).filter((i) => i && typeof i === "object").slice(0, 40).map((i) => ({
       nom: txt(i.nom, 120) || "Aliment", kcal: num(i.kcal, 0, 9999), ...(i.g != null ? { g: num(i.g, 0, 5000) } : {}), ...(i.k100 != null ? { k100: num(i.k100, 0, 1000) } : {}),
+      ...(i.prot != null && Number.isFinite(Number(i.prot)) ? { prot: Math.min(500, Math.max(0, Math.round(Number(i.prot) * 10) / 10)) } : {}),
+      ...(i.p100 != null && Number.isFinite(Number(i.p100)) ? { p100: Math.min(100, Math.max(0, Math.round(Number(i.p100) * 10) / 10)) } : {}),
     }));
     data.habits = data.habits.filter((x) => x && typeof x === "object").map((x) => ({ ...x, id: String(x.id || uid()), name: txt(x.name, 40) || "Habitude",
       done: Object.fromEntries(Object.keys(x.done && typeof x.done === "object" ? x.done : {}).filter(okDate).map((k) => [k, 1])) }));
