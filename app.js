@@ -650,7 +650,7 @@ $("#chore-save").onclick = () => {
   const data = { name, every: choreEvery, icon: choreIcon || guessIcon(name), last: choreEvery ? date : null, due: choreEvery ? null : date };
   const c = choreEdit && state.chores.find((x) => x.id === choreEdit);
   // même date : on garde « prev » pour pouvoir décocher
-  if (c) { if (c.last !== data.last) { delete c.prev; if (data.last) addHist(c, data.last); } Object.assign(c, data); }
+  if (c) { if (c.last !== data.last) { delete c.prev; if (c.last) delHist(c, c.last); if (data.last) addHist(c, data.last); } Object.assign(c, data); } // date corrigée : on remplace, on n ajoute pas
   else state.chores.push({ id: uid(), ...data, history: data.last ? [data.last] : [] });
   save(); closeChoreForm(); renderChores();
   toast(c ? "Tâche modifiée" : `« ${name} » ajoutée · ${everyLabel(choreEvery)}`, c ? "check" : "plus");
@@ -814,7 +814,7 @@ $("#weight-add").onclick = () => {
   const ws = weights(), old = ws.find((w) => w.date === date);
   if (old) old.kg = kg; else { ws.push({ date, kg }); ws.sort((a, b) => a.date.localeCompare(b.date)); if (ws.length > 400) ws.shift(); }
   const p = calcProfile(); if (ws[ws.length - 1].date === date) p.weight = kg; // le calculateur suit la dernière pesée
-  save(); $("#weight-kg").value = ""; renderWeights(); fillCalc();
+  save(); $("#weight-kg").value = ""; $("#weight-date").value = today(); renderWeights(); fillCalc();
   toast(old ? `Pesée du jour remplacée : ${kg} kg` : `Pesée ajoutée : ${kg} kg`, "scale");
 };
 
@@ -905,7 +905,7 @@ const COACH_PROMPT = "Tu es le coach santé de l'utilisateur dans son app « Car
 const COACH_SCHEMA = { type: "OBJECT", properties: { reponse: { type: "STRING" }, a_retenir: { type: "ARRAY", items: { type: "STRING" } } }, required: ["reponse", "a_retenir"] };
 async function askCoach(question) {
   const fail = (msg) => Object.assign(new Error(msg), { userMessage: msg });
-  const history = coachState().messages.slice(-8).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text.slice(0, 1200) }] }));
+  const history = coachState().messages.slice(-9, -1).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text.slice(0, 1200) }] }));
   let lastErr;
   for (const model of GEMINI_MODELS) {
     let res;
@@ -1882,6 +1882,26 @@ $("#import-input").addEventListener("change", async (e) => {
     // un fichier importé ne doit pas pouvoir injecter de code via une couleur ou une image
     for (const h of data.habits) if (!/^#[0-9a-f]{6}$/i.test(h.color)) h.color = COLORS[0];
     const okDate = (d) => (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null);
+    // Nettoyage en profondeur : un fichier abîmé ne doit jamais casser l'app
+    const num = (v, lo, hi, def = 0) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def; };
+    const txt = (v, n) => String(v ?? "").slice(0, n);
+    const cleanItems = (its) => (Array.isArray(its) ? its : []).filter((i) => i && typeof i === "object").slice(0, 40).map((i) => ({
+      nom: txt(i.nom, 120) || "Aliment", kcal: num(i.kcal, 0, 9999), ...(i.g != null ? { g: num(i.g, 0, 5000) } : {}), ...(i.k100 != null ? { k100: num(i.k100, 0, 1000) } : {}),
+    }));
+    data.habits = data.habits.filter((x) => x && typeof x === "object").map((x) => ({ ...x, id: String(x.id || uid()), name: txt(x.name, 40) || "Habitude",
+      done: Object.fromEntries(Object.keys(x.done && typeof x.done === "object" ? x.done : {}).filter(okDate).map((k) => [k, 1])) }));
+    data.meals = data.meals.filter((m) => m && okDate(m.day)).map((m) => { const items = cleanItems(m.items); return { ...m, id: String(m.id || uid()), title: txt(m.title, 60),
+      type: MEAL_TYPES.includes(m.type) ? m.type : undefined, at: num(m.at, 0, 4e12, Date.now()), items, kcal: items.reduce((a, i) => a + i.kcal, 0) }; });
+    data.favorites = (Array.isArray(data.favorites) ? data.favorites : []).filter((f) => f && typeof f === "object").map((f) => {
+      const items = cleanItems(f.items); return { ...f, id: String(f.id || uid()), title: txt(f.title, 60), items, kcal: items.reduce((a, i) => a + i.kcal, 0) }; });
+    const st = data.settings && typeof data.settings === "object" ? data.settings : {};
+    st.kcalGoal = num(st.kcalGoal, 800, 6000, 2200);
+    if (st.profile && typeof st.profile === "object") {
+      const p = st.profile, n = (v, lo, hi) => (Number(v) >= lo && Number(v) <= hi ? Number(v) : null);
+      st.profile = { sex: p.sex === "f" ? "f" : "m", goal: p.goal in CALC_GOALS ? p.goal : "recomp", activity: ["1.2", "1.375", "1.55", "1.725", "1.9"].includes(String(p.activity)) ? String(p.activity) : "1.375",
+        age: n(p.age, 15, 90), height: n(p.height, 120, 230), weight: n(p.weight, 35, 250), bf: n(p.bf, 3, 60) };
+    } else delete st.profile;
+    data.settings = st;
     data.chores = (Array.isArray(data.chores) ? data.chores : []).filter((c) => c && typeof c.name === "string").map((c) => ({
       id: String(c.id || uid()), name: c.name.slice(0, 40), every: Math.min(365, Math.max(0, Math.round(Number(c.every) || 0))),
       last: okDate(c.last), due: okDate(c.due), icon: c.icon in CHORE_ICONS ? c.icon : "calendar-check",

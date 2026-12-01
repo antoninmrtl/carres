@@ -182,7 +182,9 @@
   .seg.seg4 { grid-template-columns: repeat(4, 1fr); }
   .seg.seg2 { grid-template-columns: repeat(2, 1fr); }
   /* ---------- Poids / Coach ---------- */
-  .weight-add { display: grid; grid-template-columns: 1fr 1.3fr auto; gap: 8px; align-items: end; }
+  .weight-add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: end; }
+  .weight-add input { min-width: 0; width: 100%; box-sizing: border-box; }
+  .weight-add .btn { padding-left: 14px !important; padding-right: 14px !important; }
   .weight-add .btn { min-height: 44px; }
   .wchart { width: 100%; height: 90px; display: block; margin: 4px 0 6px; }
   textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; color: var(--fg); background: rgba(118,118,128,.12); border: 0; border-radius: 12px; padding: 10px 12px; resize: vertical; outline: none; }
