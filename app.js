@@ -820,15 +820,52 @@ $("#weight-add").onclick = () => {
 
 // ---------- CE QUE LE COACH SAIT (Réglages) ----------
 const coachState = () => (state.coach ||= { messages: [], memory: [] });
+const MEM_MAX = 30, PIN_MAX = 10, MEM_TARGET = 15;
+// Mémoire pleine : Gemini fusionne les infos non épinglées en ~15 lignes (un seul appel). En cas d'échec, on retire les plus anciennes.
+async function compactMemory() {
+  const c = coachState(), pinned = c.memory.filter((m) => m.pinned), loose = c.memory.filter((m) => !m.pinned);
+  if (c.memory.length <= MEM_MAX) return;
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODELS[0]}:generateContent`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": state.settings.geminiKey },
+      referrerPolicy: "strict-origin", credentials: "omit", cache: "no-store",
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: `Tu ranges la mémoire d'un coach santé. Fusionne les doublons et les infos proches, garde la plus récente quand deux infos se contredisent (la liste va de la plus ancienne à la plus récente), retire ce qui est périmé ou anecdotique. Garde toutes les infos de santé (blessures, allergies, contraintes). Rends au plus ${MEM_TARGET} phrases courtes en français. Ne répète pas ces infos déjà épinglées : ${pinned.map((m) => m.text).join(" ; ") || "aucune"}.` }] },
+        contents: [{ role: "user", parts: [{ text: loose.map((m) => `- ${m.text}`).join("\n") }] }],
+        generationConfig: { responseMimeType: "application/json", responseSchema: { type: "ARRAY", items: { type: "STRING" } }, temperature: 0.2, maxOutputTokens: 700 },
+      }),
+    });
+    if (!res.ok) throw new Error(res.status);
+    const body = await res.json();
+    const list = JSON.parse((body?.candidates?.[0]?.content?.parts || []).map((x) => x.text || "").join(""));
+    const merged = (Array.isArray(list) ? list : []).map((x) => String(x).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 160)).filter(Boolean).slice(0, MEM_TARGET);
+    if (merged.length < 3 && loose.length > 6) throw new Error("résumé trop court"); // garde-fou : on ne vide pas la mémoire
+    c.memory = [...pinned, ...merged.map((text) => ({ text, at: today() }))];
+  } catch {
+    c.memory = [...pinned, ...loose.slice(-(MEM_MAX - pinned.length))];
+  }
+  save();
+}
 function renderCoachMemory() {
   $("#about-me").value = state.settings.aboutMe || "";
   const mem = coachState().memory, box = $("#coach-memory");
-  box.innerHTML = mem.length ? `<div class="field" style="font-size:13px">Retenu par le coach</div>` + mem.map((m, i) => `<div class="list-row"><div class="grow mem-txt">${esc(m.text)}</div>
-      <button class="btn btn-ghost btn-icon" type="button" data-i="${i}" aria-label="Oublier : ${esc(m.text)}">${ic("x")}</button></div>`).join("")
+  const order = mem.map((m, i) => i).sort((a, b) => (!!mem[b].pinned - !!mem[a].pinned) || a - b); // épinglées en tête
+  const nPin = mem.filter((m) => m.pinned).length;
+  box.innerHTML = mem.length ? `<div class="field" style="font-size:13px">Retenu par le coach · ${mem.length}/${MEM_MAX}</div>` + order.map((i) => { const m = mem[i]; return `<div class="list-row${m.pinned ? " pinned" : ""}">
+      <button class="btn btn-ghost btn-icon mem-pin" type="button" data-p="${i}" aria-pressed="${!!m.pinned}" aria-label="${m.pinned ? "Désépingler" : "Épingler"} : ${esc(m.text)}">${ic(m.pinned ? "pin" : "pin-off")}</button>
+      <div class="grow mem-txt">${esc(m.text)}</div>
+      <button class="btn btn-ghost btn-icon" type="button" data-i="${i}" aria-label="Oublier : ${esc(m.text)}">${ic("x")}</button></div>`; }).join("")
+      + `<div class="hint">Épinglé = jamais effacé ni résumé (${nPin}/${PIN_MAX}). Au-delà de ${MEM_MAX} infos, le coach résume lui-même les autres.</div>`
     : `<div class="hint">Le coach notera ici ce que tu lui dis d'important (blessure, sport pratiqué, objectif…).</div>`;
   box.querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => {
     const i = Number(b.dataset.i), [m] = mem.splice(i, 1);
     save(); renderCoachMemory(); toast("Oublié", "x", () => { mem.splice(i, 0, m); save(); renderCoachMemory(); });
+  }));
+  box.querySelectorAll("button[data-p]").forEach((b) => b.addEventListener("click", () => {
+    const m = mem[Number(b.dataset.p)];
+    if (!m.pinned && nPin >= PIN_MAX) return toast(`${PIN_MAX} infos épinglées au maximum`, "circle-alert");
+    m.pinned = !m.pinned; if (!m.pinned) delete m.pinned;
+    save(); renderCoachMemory(); toast(m.pinned ? "Épinglée : le coach ne l'oubliera jamais" : "Désépinglée", m.pinned ? "pin" : "pin-off");
   }));
   icons();
 }
@@ -851,7 +888,7 @@ function coachContext() {
     `Date : ${t}.`,
     (p.age ? `Profil : ${p.sex === "f" ? "femme" : "homme"}, ${p.age} ans, ${p.height ?? "?"} cm,` : `Profil : calculateur non rempli (sexe, âge, taille inconnus),`) + ` activité x${p.activity}, objectif « ${CALC_GOALS[p.goal]?.label || "?"} », objectif kcal ${state.settings.kcalGoal || 2200}/j${p.bf ? `, ${p.bf} % de gras` : ""}.`,
     state.settings.aboutMe ? `Ce qu'il dit de lui : ${state.settings.aboutMe}` : "",
-    coachState().memory.length ? `Déjà retenu : ${coachState().memory.map((m) => m.text).join(" ; ")}` : "",
+    coachState().memory.length ? `Déjà retenu (épinglé = essentiel) : ${[...coachState().memory].sort((a, b) => !!b.pinned - !!a.pinned).map((m) => (m.pinned ? "[épinglé] " : "") + m.text).join(" ; ")}` : "",
     `Poids (MM-JJ: kg) : ${ws.join(", ") || "aucune pesée"}.`,
     `Repas notés sur 14 jours : ${meals.join(" | ") || "aucun"}.`,
     `Habitudes (sport compris) : ${habits.join(" ; ") || "aucune"}.`,
@@ -925,7 +962,7 @@ async function sendCoach(text) {
     const known = new Set(c.memory.map((m) => norm(m.text)));
     const saved = r.a_retenir.filter((x) => !known.has(norm(x)));
     for (const x of saved) c.memory.push({ text: x, at: today() });
-    if (c.memory.length > 30) c.memory.splice(0, c.memory.length - 30);
+    if (c.memory.length > MEM_MAX) await compactMemory();
     c.messages.push({ role: "ai", text: r.reponse, saved, at: Date.now() });
   } catch (e) {
     c.messages.push({ role: "ai", text: "Erreur : " + (e.userMessage || "Erreur inattendue."), at: Date.now(), error: true });
@@ -1855,7 +1892,7 @@ $("#import-input").addEventListener("change", async (e) => {
     const str = (v, n) => String(v ?? "").slice(0, n);
     data.coach = {
       messages: (Array.isArray(data.coach?.messages) ? data.coach.messages : []).slice(-60).map((m) => ({ role: m?.role === "user" ? "user" : "ai", text: str(m?.text, 3000), at: Number(m?.at) || 0 })),
-      memory: (Array.isArray(data.coach?.memory) ? data.coach.memory : []).slice(-30).map((m) => ({ text: str(m?.text, 160), at: okDate(m?.at) })).filter((m) => m.text),
+      memory: (Array.isArray(data.coach?.memory) ? data.coach.memory : []).slice(-30).map((m) => ({ text: str(m?.text, 160), at: okDate(m?.at), ...(m?.pinned ? { pinned: true } : {}) })).filter((m) => m.text),
     };
     if (data.settings) data.settings.aboutMe = str(data.settings.aboutMe, 800);
     const okTs = (t) => (Number.isFinite(t) && t > 1.5e12 && t < Date.now() + 864e5 ? t : null);

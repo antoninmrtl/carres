@@ -188,6 +188,9 @@
   textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; color: var(--fg); background: rgba(118,118,128,.12); border: 0; border-radius: 12px; padding: 10px 12px; resize: vertical; outline: none; }
   textarea:focus { box-shadow: 0 0 0 2px var(--sys-blue, #007aff); }
   .mem-txt { font-size: 15px; }
+  .mem-pin { color: var(--muted-fg); flex: none; }
+  .list-row.pinned .mem-pin { color: #ff9500; }
+  .list-row.pinned .mem-txt { font-weight: 600; }
   .coach-msgs { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
   .bubble { max-width: 88%; padding: 10px 14px; border-radius: 20px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
   .bubble.user { align-self: flex-end; background: var(--sys-blue, #007aff); color: #fff; border-bottom-right-radius: 6px; white-space: pre-wrap; }
