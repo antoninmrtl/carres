@@ -42,6 +42,10 @@
     font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased; }
   body { padding: calc(var(--safe-top) + 16px) 20px calc(var(--safe-bottom) + 88px); max-width: 560px; margin: 0 auto; }
+  /* iOS (app installée) : si la page est plus courte que l'écran, la barre d'onglets « fixe » se place juste sous le contenu.
+     La page fait donc toujours au moins la hauteur de l'écran. */
+  html { min-height: 100%; }
+  body { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; }
   svg.lucide { width: 18px; height: 18px; stroke-width: 2; flex-shrink: 0; }
 
   header.page { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 20px; }
