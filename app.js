@@ -1980,5 +1980,14 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) rend
 })();
 window.addEventListener("resize", render);
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  // Nouvelle version installée pendant que l'app est ouverte : on recharge une fois pour l'utiliser tout de suite
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => {
+    r.update().catch(() => {});
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) r.update().catch(() => {}); }); // vérifie à chaque retour dans l'app
+  }).catch(() => {});
+}
 navigator.storage?.persist?.().catch(() => {});
