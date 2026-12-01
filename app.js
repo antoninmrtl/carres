@@ -1974,6 +1974,11 @@ function applyTheme(t) {
 document.querySelectorAll("#theme-seg button").forEach((b) => (b.onclick = () => applyTheme(b.dataset.theme)));
 applyTheme(document.documentElement.dataset.theme);
 
+// Clavier ouvert (saisie dans un champ texte) : on cache la barre d'onglets,
+// sinon iOS la fait remonter au-dessus du clavier, au milieu de l'écran.
+const isTyping = (el) => el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["checkbox", "radio", "button", "file", "range", "color"].includes(el.type)));
+document.addEventListener("focusin", (e) => { if (isTyping(e.target)) document.body.classList.add("typing"); });
+document.addEventListener("focusout", () => setTimeout(() => { if (!isTyping(document.activeElement)) document.body.classList.remove("typing"); }, 50));
 // Au défilement : la barre d'onglets se cache en descendant, revient en remontant,
 // et (style Apple) le gros titre laisse place à une petite barre de titre floutée.
 let lastY = 0;

@@ -192,3 +192,7 @@ html::after {
   content: ""; position: fixed; left: 0; right: 0; top: 0; height: calc(env(safe-area-inset-top) * 1.6); z-index: 7; pointer-events: none;
   background: linear-gradient(rgba(0,0,0,.24), rgba(0,0,0,.14) 50%, rgba(0,0,0,0)); /* s estompe : pas de trait net */
 }
+
+/* Clavier ouvert : barre d'onglets masquée (tous les styles) */
+body.typing nav { opacity: 0 !important; pointer-events: none !important; transform: translate(-50%, 140%) !important; }
+html[data-theme="pro"] body.typing nav { transform: translateY(140%) !important; }
