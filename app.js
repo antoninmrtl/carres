@@ -79,6 +79,7 @@ document.querySelectorAll("nav button").forEach((b) =>
     document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
     ["habits", "food", "chores", "fast", "coach", "settings"].forEach((t) => $(`#tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab));
     document.documentElement.dataset.tab = b.dataset.tab; // teinte du haut propre à chaque onglet (style Apple)
+    document.getElementById("compact-bar").classList.remove("show"); updateStatusTint();
     window.scrollTo(0, 0);
     render();
   })
@@ -1955,12 +1956,20 @@ $("#import-input").addEventListener("change", async (e) => {
 
 // ---------- style (Apple / Liquid Glass / Pro blanc) ----------
 const THEME_BG = { apple: "#f2f2f7", glass: "#f4f5f9", pro: "#ffffff" };
+// Style Apple : la zone de l heure (barre d état) prend la teinte du haut du dégradé de chaque onglet,
+// pour que la couleur monte jusqu à l encoche. Une fois la petite barre de titre affichée, on revient au gris.
+const TAB_TINT = { habits: "#b8e2d7", food: "#f5ccc2", chores: "#d0d7ee", fast: "#f5e3bc", coach: "#d2d3f5", settings: "#c5d2f4" };
+function updateStatusTint() {
+  const t = document.documentElement.dataset.theme, tab = document.documentElement.dataset.tab;
+  const compact = document.getElementById("compact-bar")?.classList.contains("show");
+  document.querySelector("meta[name=\"theme-color\"]").content = t === "apple" && !compact && TAB_TINT[tab] ? TAB_TINT[tab] : THEME_BG[t] || THEME_BG.apple;
+}
 function applyTheme(t) {
   if (!THEME_BG[t]) t = "apple";
   document.documentElement.dataset.theme = t;
   localStorage.setItem("carres-theme", t);
   document.querySelectorAll("#theme-seg button").forEach((b) => { b.classList.toggle("on", b.dataset.theme === t); b.setAttribute("aria-pressed", String(b.dataset.theme === t)); });
-  document.querySelector('meta[name="theme-color"]').content = THEME_BG[t];
+  updateStatusTint();
 }
 document.querySelectorAll("#theme-seg button").forEach((b) => (b.onclick = () => applyTheme(b.dataset.theme)));
 applyTheme(document.documentElement.dataset.theme);
@@ -1974,7 +1983,9 @@ window.addEventListener("scroll", () => {
   else if (y < lastY - 6 || y < 80) nav.classList.remove("away");
   const bar = $("#compact-bar");
   bar.textContent = document.querySelector("section:not(.hidden) h1")?.textContent || "";
+  const was = bar.classList.contains("show");
   bar.classList.toggle("show", y > 48);
+  if (was !== y > 48) updateStatusTint();
   lastY = y;
 }, { passive: true });
 
