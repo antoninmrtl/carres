@@ -2043,6 +2043,8 @@ function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   localStorage.setItem("carres-theme", t);
   document.querySelectorAll("#theme-seg button").forEach((b) => { b.classList.toggle("on", b.dataset.theme === t); b.setAttribute("aria-pressed", String(b.dataset.theme === t)); });
+  // Le mode sombre n existe que pour le style Apple : le choix Apparence n apparaît qu avec lui
+  document.getElementById("appearance-box")?.classList.toggle("hidden", t !== "apple");
   updateStatusTint();
 }
 document.querySelectorAll("#theme-seg button").forEach((b) => (b.onclick = () => applyTheme(b.dataset.theme)));
