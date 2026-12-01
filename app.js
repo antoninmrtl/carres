@@ -905,7 +905,15 @@ const COACH_PROMPT = "Tu es le coach santé de l'utilisateur dans son app « Car
 const COACH_SCHEMA = { type: "OBJECT", properties: { reponse: { type: "STRING" }, a_retenir: { type: "ARRAY", items: { type: "STRING" } } }, required: ["reponse", "a_retenir"] };
 async function askCoach(question) {
   const fail = (msg) => Object.assign(new Error(msg), { userMessage: msg });
-  const history = coachState().messages.slice(-9, -1).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text.slice(0, 1200) }] }));
+  // Historique valide pour Gemini : sans les erreurs, alternance user/model, commence par l'utilisateur
+  const history = [];
+  for (const m of coachState().messages.slice(-9, -1).filter((x) => !x.error)) {
+    const role = m.role === "user" ? "user" : "model";
+    if (!history.length && role === "model") continue;
+    if (history.length && history[history.length - 1].role === role) history[history.length - 1].parts[0].text += "\n" + m.text.slice(0, 1200);
+    else history.push({ role, parts: [{ text: m.text.slice(0, 1200) }] });
+  }
+  if (history.length && history[history.length - 1].role === "user") history.pop(); // la question en cours est ajoutée juste après
   let lastErr;
   for (const model of GEMINI_MODELS) {
     let res;
@@ -926,10 +934,10 @@ async function askCoach(question) {
       const m = String(body?.error?.message || "");
       if ((res.status === 400 && /api key/i.test(m)) || res.status === 401 || res.status === 403) throw fail("Clé Gemini refusée. Vérifie-la dans Réglages.");
       if (res.status === 429) throw fail("Limite gratuite de Gemini atteinte. Réessaie dans une minute (ou demain).");
-      throw fail("Le coach n'a pas pu répondre. Réessaie.");
+      throw fail(`Le coach n'a pas pu répondre (erreur ${res.status}${m ? ` : ${m.replace(/\s+/g, " ").slice(0, 160)}` : ""}).`);
     }
     const text = (body?.candidates?.[0]?.content?.parts || []).map((x) => x.text || "").join("");
-    let data; try { data = JSON.parse(text); } catch { throw fail("Réponse illisible. Réessaie."); }
+    let data; try { data = JSON.parse(text); } catch { const why = body?.candidates?.[0]?.finishReason || body?.promptFeedback?.blockReason || "vide"; throw fail(`Réponse illisible (${String(why).slice(0, 40)}). Réessaie.`); }
     return {
       reponse: String(data?.reponse || "").slice(0, 3000).trim() || "Je n'ai pas de réponse pour l'instant.",
       a_retenir: (Array.isArray(data?.a_retenir) ? data.a_retenir : []).map((x) => String(x).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 160)).filter(Boolean).slice(0, 3),
@@ -1685,7 +1693,7 @@ async function estimateGemini(base64Jpeg) {
       const m = String(body?.error?.message || "");
       if ((res.status === 400 && /api key/i.test(m)) || res.status === 401 || res.status === 403) throw fail("Clé Gemini refusée. Vérifie-la dans Réglages.");
       if (res.status === 429) throw fail("Limite gratuite de Gemini atteinte. Réessaie dans une minute (ou demain).");
-      throw fail("Gemini n'a pas pu analyser la photo. Réessaie ou saisis le repas à la main.");
+      throw fail(`Gemini n'a pas pu analyser la photo (erreur ${res.status}${m ? ` : ${m.replace(/\s+/g, " ").slice(0, 160)}` : ""}).`);
     }
     if (body?.promptFeedback?.blockReason) throw fail("Gemini a refusé cette photo. Saisis le repas à la main.");
     const text = (body?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
