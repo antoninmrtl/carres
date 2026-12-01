@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Sécurité : la page ne peut charger du code et n'envoyer des données qu'aux adresses listées ici.
+     Même si un script était piégé, il ne pourrait pas exfiltrer tes clés vers un autre site. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-aESowH+Vlk8SyRHffcQa0OqKYg7ZbV1C+t3M6eyIung=' https://unpkg.com https://cdn.jsdelivr.net https://esm.sh; style-src 'self' 'unsafe-inline' https://rsms.me; font-src 'self' https://rsms.me; img-src 'self' data: blob:; connect-src 'self' https://api.anthropic.com https://generativelanguage.googleapis.com https://search.openfoodfacts.org https://esm.sh; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -17,9 +21,9 @@
 <link rel="stylesheet" href="theme-glass.css">
 <link rel="stylesheet" href="theme-apple.css">
 <!-- Icônes : Lucide (github.com/lucide-icons/lucide, licence ISC) -->
-<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" integrity="sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge" crossorigin="anonymous"></script>
 <!-- Confettis : canvas-confetti (github.com/catdad/canvas-confetti, licence ISC) -->
-<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.js" integrity="sha384-/Ko/tqVwPYurnBe+Mj8WWw+39WmyOZn/kU+neqXn4hRxGI575k07mB/hIekAT51+" crossorigin="anonymous" defer></script>
 <!-- Police : Inter (github.com/rsms/inter, licence OFL) -->
 <link rel="preconnect" href="https://rsms.me/">
 <link rel="stylesheet" href="https://rsms.me/inter/inter.css">
@@ -177,6 +181,11 @@
 
   .seg.seg4 { grid-template-columns: repeat(4, 1fr); }
   .seg.seg2 { grid-template-columns: repeat(2, 1fr); }
+  .key-row { display: flex; gap: 6px; align-items: center; }
+  .key-row input { flex: 1; min-width: 0; }
+  .key-row .key-clear { color: var(--muted-fg); flex: none; }
+  .key-safe { display: flex; gap: 6px; align-items: flex-start; margin-top: 12px; }
+  .key-safe svg.lucide { width: 14px; height: 14px; flex: none; margin-top: 1px; color: #16a34a; }
   /* Calculateur d'objectif */
   .calc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .calc-grid input { text-align: center; padding: 0 6px; }
@@ -372,9 +381,22 @@
     </div>
   </div>
   <div class="card">
-    <label class="field" for="api-key" style="margin-top:0">Clé API Claude</label>
-    <input id="api-key" type="password" placeholder="sk-ant-..." autocomplete="off">
-    <div class="hint">Pour la photo → kcal. Stockée uniquement sur cet appareil.</div>
+    <div class="field" id="ai-label" style="margin-top:0;font-size:13px;font-weight:500">Photo → kcal</div>
+    <div class="seg seg2" id="ai-seg" role="group" aria-labelledby="ai-label">
+      <button type="button" data-v="gemini">Gemini · gratuit</button>
+      <button type="button" data-v="claude">Claude · précis</button>
+    </div>
+    <div id="ai-gemini">
+      <label class="field" for="gemini-key">Clé API Gemini</label>
+      <div class="key-row"><input id="gemini-key" type="password" placeholder="AIza..." autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button type="button" class="btn btn-ghost btn-icon key-clear" data-k="gemini-key" aria-label="Effacer la clé Gemini"><i data-lucide="trash-2"></i></button></div>
+      <div class="hint">Gratuite sur aistudio.google.com. Sur l'offre gratuite, Google peut utiliser tes photos pour améliorer ses modèles.</div>
+    </div>
+    <div id="ai-claude">
+      <label class="field" for="api-key">Clé API Claude</label>
+      <div class="key-row"><input id="api-key" type="password" placeholder="sk-ant-..." autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button type="button" class="btn btn-ghost btn-icon key-clear" data-k="api-key" aria-label="Effacer la clé Claude"><i data-lucide="trash-2"></i></button></div>
+      <div class="hint">Payante à l'usage sur console.anthropic.com. Fixe une limite de dépense mensuelle dans la console.</div>
+    </div>
+    <div class="hint key-safe"><i data-lucide="shield-check"></i><span>Ta clé reste sur cet iPhone : jamais dans le code publié, jamais dans l'export, envoyée seulement à Google ou Anthropic.</span></div>
     <label class="field" for="kcal-goal">Objectif kcal par jour</label>
     <input id="kcal-goal" type="number" inputmode="numeric" min="800" max="6000">
     <button class="btn btn-primary btn-block" id="save-settings" style="margin-top:16px">Enregistrer</button>

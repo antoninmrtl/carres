@@ -513,13 +513,13 @@ $("#photo-input").addEventListener("change", async (e) => {
   const thumb = await readImage(file, 160, 0.7);
   openAnalysis(big, "Analyse de la photo");
   showDraft({ title: "", type: autoTitle(), items: [], thumb });
-  if (!state.settings.apiKey) {
-    setStatus(`<div class="err">${ic("key-round")}<span>Ajoute ta clé API dans Réglages pour l'estimation automatique. En attendant, cherche les aliments ci-dessous.</span></div>`);
+  if (!aiKey()) {
+    setStatus(`<div class="err">${ic("key-round")}<span>Ajoute ta clé ${aiName()} dans Réglages pour l'estimation automatique. En attendant, cherche les aliments ci-dessous.</span></div>`);
     return;
   }
-  setStatus(`<div class="status">${ic("loader-circle", "spin")}Analyse de la photo…</div>`);
+  setStatus(`<div class="status">${ic("loader-circle", "spin")}Analyse de la photo avec ${aiName()}…</div>`);
   try {
-    const res = await estimateCalories(big.split(",")[1]);
+    const res = cleanMeal(await (aiProvider() === "gemini" ? estimateGemini : estimateCalories)(big.split(",")[1]));
     if (!draft) return; // feuille fermée entre-temps
     setStatus(`<div class="status">${ic("sparkles")}Estimation ${res.confiance === "elevee" ? "plutôt fiable" : res.confiance === "moyenne" ? "approximative" : "incertaine"}. Corrige si besoin.</div>`);
     draft.title = res.titre || draft.title;
@@ -976,7 +976,7 @@ const MEAL_SCHEMA = {
 
 let AnthropicMod = null;
 async function estimateCalories(base64Jpeg) {
-  if (!AnthropicMod) AnthropicMod = (await import("https://esm.sh/@anthropic-ai/sdk")).default;
+  if (!AnthropicMod) AnthropicMod = (await import("https://esm.sh/@anthropic-ai/sdk@1.15.0")).default;
   const Anthropic = AnthropicMod;
   // Usage perso uniquement : la clé est sur l'appareil de l'utilisateur, jamais dans le code publié.
   const client = new Anthropic({ apiKey: state.settings.apiKey, dangerouslyAllowBrowser: true });
@@ -1002,9 +1002,7 @@ async function estimateCalories(base64Jpeg) {
     });
     if (response.stop_reason === "refusal") throw Object.assign(new Error("refusal"), { userMessage: "Claude n'a pas pu analyser cette photo. Saisis le repas à la main." });
     const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-    const data = JSON.parse(text);
-    if (!data.aliments.length) throw Object.assign(new Error("empty"), { userMessage: "Aucun aliment détecté sur la photo." });
-    return data;
+    return JSON.parse(text);
   } catch (err) {
     if (err.userMessage) throw err;
     if (err instanceof Anthropic.AuthenticationError) err.userMessage = "Clé API refusée. Vérifie-la dans Réglages.";
@@ -1015,11 +1013,83 @@ async function estimateCalories(base64Jpeg) {
   }
 }
 
+// --- fournisseur d'IA pour la photo ---
+const aiProvider = () => state.settings.ai || (state.settings.apiKey && !state.settings.geminiKey ? "claude" : "gemini");
+const aiKey = () => (aiProvider() === "gemini" ? state.settings.geminiKey : state.settings.apiKey) || "";
+const aiName = () => (aiProvider() === "gemini" ? "Gemini" : "Claude");
+
+// La réponse d'une IA est une donnée extérieure : on la valide et on la borne avant de l'afficher.
+function cleanMeal(data) {
+  const txt = (v, max) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max);
+  const aliments = (Array.isArray(data?.aliments) ? data.aliments : []).slice(0, 25)
+    .map((a) => ({ nom: txt(a?.nom, 80), quantite: txt(a?.quantite, 40), kcal: Math.min(5000, Math.max(0, Math.round(Number(a?.kcal) || 0))) }))
+    .filter((a) => a.nom);
+  if (!aliments.length) throw Object.assign(new Error("empty"), { userMessage: "Aucun aliment détecté sur la photo." });
+  const confiance = ["faible", "moyenne", "elevee"].includes(data?.confiance) ? data.confiance : "faible";
+  return { titre: txt(data?.titre, 60), aliments, confiance };
+}
+
+// --- appel Gemini (vision), API REST officielle generateContent ---
+// La clé part dans un en-tête (jamais dans l'adresse, qui peut finir dans des journaux).
+const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // offre gratuite ; le 2e sert de secours
+const GEMINI_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    titre: { type: "STRING", description: "Nom court du repas, en français" },
+    aliments: { type: "ARRAY", items: { type: "OBJECT", properties: {
+      nom: { type: "STRING" }, quantite: { type: "STRING", description: "Portion estimée, ex. '150 g' ou '1 bol'" }, kcal: { type: "INTEGER" },
+    }, required: ["nom", "quantite", "kcal"] } },
+    confiance: { type: "STRING", enum: ["faible", "moyenne", "elevee"] },
+  },
+  required: ["titre", "aliments", "confiance"],
+};
+const MEAL_PROMPT = "Tu es un nutritionniste. À partir d'une photo de repas, identifie chaque aliment visible, " +
+  "estime la portion à partir des indices visuels (taille de l'assiette, couverts, emballages) " +
+  "et donne les kcal de chaque aliment. Pense aux sauces, huiles et boissons visibles. " +
+  "Si la photo ne montre pas de nourriture, renvoie une liste vide avec confiance 'faible'. Réponds en français.";
+async function estimateGemini(base64Jpeg) {
+  const fail = (msg) => Object.assign(new Error(msg), { userMessage: msg });
+  let lastErr;
+  for (const model of GEMINI_MODELS) {
+    let res;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": state.settings.geminiKey },
+        // seule l'adresse du site est transmise à Google : permet de restreindre la clé à tracker.amartel.website
+        referrerPolicy: "strict-origin", credentials: "omit", cache: "no-store",
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: MEAL_PROMPT }] },
+          contents: [{ role: "user", parts: [
+            { inline_data: { mime_type: "image/jpeg", data: base64Jpeg } },
+            { text: "Estime les calories de ce repas." },
+          ] }],
+          generationConfig: { responseMimeType: "application/json", responseSchema: GEMINI_SCHEMA, temperature: 0.2 },
+        }),
+      });
+    } catch { throw fail("Pas de connexion internet."); }
+    if (res.status === 404) { lastErr = fail("Modèle Gemini indisponible."); continue; } // essaie le modèle de secours
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const m = String(body?.error?.message || "");
+      if ((res.status === 400 && /api key/i.test(m)) || res.status === 401 || res.status === 403) throw fail("Clé Gemini refusée. Vérifie-la dans Réglages.");
+      if (res.status === 429) throw fail("Limite gratuite de Gemini atteinte. Réessaie dans une minute (ou demain).");
+      throw fail("Gemini n'a pas pu analyser la photo. Réessaie ou saisis le repas à la main.");
+    }
+    if (body?.promptFeedback?.blockReason) throw fail("Gemini a refusé cette photo. Saisis le repas à la main.");
+    const text = (body?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
+    try { return JSON.parse(text); } catch { throw fail("Réponse de Gemini illisible. Réessaie."); }
+  }
+  throw lastErr;
+}
+
 // ---------- RÉGLAGES ----------
 $("#meal-habit-toggle").addEventListener("change", (e) => { state.settings.mealHabit = e.target.checked; save(); });
 function renderSettings() {
   $("#meal-habit-toggle").checked = mealHabitOn();
   $("#api-key").value = state.settings.apiKey || "";
+  $("#gemini-key").value = state.settings.geminiKey || "";
+  renderAiSeg();
   $("#kcal-goal").value = state.settings.kcalGoal || 2200;
   fillCalc();
   const box = $("#habit-admin"); box.innerHTML = state.habits.length ? "" : `<div class="empty">Aucune habitude.</div>`;
@@ -1039,12 +1109,26 @@ function renderSettings() {
 }
 $("#save-settings").onclick = () => {
   state.settings.apiKey = $("#api-key").value.trim();
+  state.settings.geminiKey = $("#gemini-key").value.trim();
   const asked = Number($("#kcal-goal").value) || 2200;
   state.settings.kcalGoal = Math.max(800, Math.min(6000, asked));
   if (asked !== state.settings.kcalGoal) toast(`Objectif ajusté à ${state.settings.kcalGoal} kcal (entre 800 et 6000)`, "circle-alert");
   $("#kcal-goal").value = state.settings.kcalGoal;
   save(); renderCalc(); if (asked === state.settings.kcalGoal) toast("Réglages enregistrés");
 };
+function renderAiSeg() {
+  const p = aiProvider();
+  document.querySelectorAll("#ai-seg button").forEach((b) => { b.classList.toggle("on", b.dataset.v === p); b.setAttribute("aria-pressed", b.dataset.v === p); });
+  $("#ai-gemini").classList.toggle("hidden", p !== "gemini");
+  $("#ai-claude").classList.toggle("hidden", p !== "claude");
+}
+$("#ai-seg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; state.settings.ai = b.dataset.v; save(); renderAiSeg(); });
+document.querySelectorAll(".key-clear").forEach((b) => b.addEventListener("click", () => {
+  const field = b.dataset.k === "api-key" ? "apiKey" : "geminiKey";
+  if (!state.settings[field] && !$("#" + b.dataset.k).value) return;
+  if (!confirm("Effacer cette clé de l'iPhone ?")) return;
+  state.settings[field] = ""; $("#" + b.dataset.k).value = ""; save(); toast("Clé effacée", "trash-2");
+}));
 // ---------- CALCULATEUR D'OBJECTIF ----------
 // Sources (vérifiées) :
 // - Métabolisme de base : Mifflin-St Jeor (1990), l'équation la plus fiable chez l'adulte
@@ -1168,7 +1252,7 @@ $("#calc-sex").addEventListener("click", (e) => { const b = e.target.closest("bu
 $("#calc-goal").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; calcProfile().goal = b.dataset.v; save(); renderCalc(); });
 
 $("#export-btn").onclick = async () => {
-  const data = { ...state, settings: { ...state.settings, apiKey: "" } }; // jamais la clé dans l'export
+  const data = { ...state, settings: { ...state.settings, apiKey: "", geminiKey: "" } }; // jamais de clé dans l'export
   const file = new File([JSON.stringify(data)], `carres-${today()}.json`, { type: "application/json" });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; } catch {}
@@ -1183,9 +1267,12 @@ $("#import-input").addEventListener("change", async (e) => {
     const data = JSON.parse(await f.text());
     if (!Array.isArray(data.habits) || !Array.isArray(data.meals)) throw new Error();
     if (!confirm("Remplacer les données actuelles par ce fichier ?")) return;
-    const apiKey = state.settings.apiKey;
+    const { apiKey, geminiKey } = state.settings;
+    // un fichier importé ne doit pas pouvoir injecter de code via une couleur ou une image
+    for (const h of data.habits) if (!/^#[0-9a-f]{6}$/i.test(h.color)) h.color = COLORS[0];
+    for (const m of data.meals) if (m.thumb && !/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(m.thumb)) delete m.thumb;
     Object.assign(state, data);
-    state.settings = { ...data.settings, apiKey };
+    state.settings = { ...data.settings, apiKey, geminiKey };
     save(); render(); toast("Données importées");
   } catch { toast("Fichier invalide"); }
 });

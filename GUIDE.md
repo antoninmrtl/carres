@@ -50,7 +50,21 @@ Garde toujours la même adresse : les données de l'app sont rangées par adress
 
 L'adresse est publique, mais elle ne contient ni tes données ni ta clé : elles restent sur ton téléphone.
 
-## Activer la photo → kcal (Claude API)
+## Activer la photo → kcal
+
+Deux choix dans **Réglages → Photo → kcal** :
+
+### Option gratuite : Gemini (Google)
+
+1. Va sur **https://aistudio.google.com**, connecte-toi avec un compte Google, puis **Get API key → Create API key**.
+2. Colle la clé dans l'app : **Réglages → Gemini · gratuit → Clé API Gemini → Enregistrer**.
+3. **Sécurise la clé** (recommandé) : sur **https://console.cloud.google.com/apis/credentials**, ouvre la clé puis :
+   - *Restrictions relatives aux API* : coche seulement **Generative Language API** (la clé ne pourra servir à rien d'autre) ;
+   - *Restrictions relatives aux applications* : **Sites Web**, ajoute `https://tracker.amartel.website/*`. Ainsi, même copiée, ta clé ne fonctionnera pas depuis un autre site.
+
+Sur l'offre gratuite, Google peut utiliser tes photos pour améliorer ses modèles, et le nombre d'analyses par jour est limité.
+
+### Option précise : Claude (payant à l'usage)
 
 La détection passe par l'**API Claude**. C'est un service séparé de l'abonnement claude.ai, même si tu payes Claude plus tard.
 
