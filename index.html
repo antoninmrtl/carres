@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Sécurité : la page ne peut charger du code et n'envoyer des données qu'aux adresses listées ici.
      Même si un script était piégé, il ne pourrait pas exfiltrer tes clés vers un autre site. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-aESowH+Vlk8SyRHffcQa0OqKYg7ZbV1C+t3M6eyIung=' https://unpkg.com https://cdn.jsdelivr.net https://esm.sh; style-src 'self' 'unsafe-inline' https://rsms.me; font-src 'self' https://rsms.me; img-src 'self' data: blob:; connect-src 'self' https://api.anthropic.com https://generativelanguage.googleapis.com https://search.openfoodfacts.org https://esm.sh; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-krgirT/wVddjIf+Vp/Wi/7HGdeFZDYJlDZll+zGYANw=' https://unpkg.com https://cdn.jsdelivr.net https://esm.sh; style-src 'self' 'unsafe-inline' https://rsms.me; font-src 'self' https://rsms.me; img-src 'self' data: blob:; connect-src 'self' https://api.anthropic.com https://generativelanguage.googleapis.com https://search.openfoodfacts.org https://esm.sh; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -17,7 +17,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=2">
 <title>Carrés</title>
 <!-- Style choisi (glass par défaut), appliqué avant l'affichage pour éviter un flash -->
-<script>document.documentElement.dataset.theme = localStorage.getItem("carres-theme") || "apple"; document.documentElement.dataset.tab = "habits";</script>
+<script>document.documentElement.dataset.theme = localStorage.getItem("carres-theme") || "apple"; document.documentElement.dataset.tab = "habits"; var ap = localStorage.getItem("carres-appearance") || "auto"; if (ap === "dark" || (ap === "auto" && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.dataset.dark = "1";</script>
 <link rel="stylesheet" href="theme-glass.css">
 <link rel="stylesheet" href="theme-apple.css">
 <!-- Icônes : Lucide (github.com/lucide-icons/lucide, licence ISC) -->
@@ -185,6 +185,21 @@
 
   .seg.seg4 { grid-template-columns: repeat(4, 1fr); }
   .seg.seg2 { grid-template-columns: repeat(2, 1fr); }
+  /* ---------- Bilan de la semaine ---------- */
+  .week-card { margin-bottom: 14px; }
+  .wk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+  .wk-title { font-weight: 700; font-size: 18px; }
+  .wk-nav { display: flex; } .wk-nav .btn-icon[disabled] { opacity: .3; }
+  .wk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .wk-tile { background: #f2f2f7; border-radius: 14px; padding: 10px 12px; min-width: 0; }
+  .wk-ico { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; color: #fff; margin-bottom: 6px; }
+  .wk-ico svg.lucide { width: 15px; height: 15px; }
+  .wk-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wk-lab { font-size: 13px; color: var(--muted-fg); margin-top: 2px; }
+  .wk-sub { font-size: 12px; color: var(--muted-fg); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .wk-delta { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
+  .wk-delta svg.lucide { width: 14px; height: 14px; }
+  .wk-delta.good { color: #248a3d; } .wk-delta.bad { color: #d70015; }
   /* ---------- Poids / Coach ---------- */
   .weight-add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: end; }
   .weight-add input { min-width: 0; width: 100%; box-sizing: border-box; }
@@ -495,6 +510,7 @@
 <section id="tab-coach" class="hidden">
   <header class="page"><div><div class="eyebrow">Avec Gemini</div><h1>Coach</h1></div>
     <button class="btn btn-ghost btn-icon" id="coach-clear" type="button" aria-label="Effacer la conversation"><i data-lucide="message-square-x"></i></button></header>
+  <div class="card week-card" id="week-card"></div>
   <div class="card hidden" id="coach-nokey"><div class="hint" style="margin:0">Ajoute ta clé Gemini dans <b>Réglages → Photo → kcal → Gemini</b> pour parler au coach.</div></div>
   <div id="coach-msgs" class="coach-msgs" aria-live="polite"></div>
   <div class="seg seg2 coach-mode" id="coach-mode" role="group" aria-label="Vitesse du coach">
@@ -591,6 +607,13 @@
       <button data-theme="apple">Apple</button>
       <button data-theme="pro">Pro blanc</button>
     </div>
+    <div class="field" id="appearance-label" style="font-size:13px;font-weight:500">Apparence</div>
+    <div class="seg" id="appearance-seg" role="group" aria-labelledby="appearance-label">
+      <button type="button" data-a="auto">Auto</button>
+      <button type="button" data-a="light">Clair</button>
+      <button type="button" data-a="dark">Sombre</button>
+    </div>
+    <div class="hint">Auto suit le réglage de l'iPhone. Le mode sombre s'applique au style Apple.</div>
   </div>
   <div class="card">
     <div class="field" id="ai-label" style="margin-top:0;font-size:13px;font-weight:500">Photo → kcal</div>

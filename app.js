@@ -957,6 +957,7 @@ async function askCoach(question, precise = false) {
 const coachFmt = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").split("\n").map((l) => /^\s*[-•*]\s+/.test(l) ? `<li>${l.replace(/^\s*[-•*]\s+/, "")}</li>` : l ? `<p>${l}</p>` : "").join("").replace(/(<li>.*?<\/li>)+/g, (m) => `<ul>${m}</ul>`);
 let coachBusy = false;
 function renderCoach() {
+  renderWeek();
   const c = coachState(), box = $("#coach-msgs");
   const hasKey = !!state.settings.geminiKey;
   $("#coach-nokey").classList.toggle("hidden", hasKey);
@@ -997,6 +998,66 @@ $("#coach-clear").onclick = () => {
   const old = c.messages; c.messages = []; save(); renderCoach();
   toast("Conversation effacée (la mémoire reste)", "trash-2", () => { c.messages = old; save(); renderCoach(); });
 };
+
+// ---------- BILAN DE LA SEMAINE (calculé sur l'appareil, sans IA) ----------
+let weekOffset = 0; // 0 = cette semaine, -1 = la précédente
+function weekDays(off) {
+  const now = new Date(); now.setHours(12, 0, 0, 0);
+  const mon = addDays(now, -((now.getDay() + 6) % 7) + 7 * off);
+  return [...Array(7)].map((_, i) => key(addDays(mon, i)));
+}
+function weekStats(off) {
+  const t = today(), days = weekDays(off), past = days.filter((d) => d <= t), goal = Number(state.settings.kcalGoal) || 2200;
+  const hs = allHabits(), done = hs.reduce((a, h) => a + past.filter((d) => h.done[d]).length, 0), possible = hs.length * past.length;
+  const best = hs.map((h) => [h.name, past.filter((d) => h.done[d]).length]).sort((a, b) => b[1] - a[1])[0];
+  const kd = kcalByDay(), noted = past.filter((d) => kd[d] > 0);
+  const inTarget = noted.filter((d) => kd[d] >= goal * 0.7 && kd[d] <= goal).length;
+  const ws = weights(), inW = ws.filter((w) => days.includes(w.date)), before = ws.filter((w) => w.date < days[0]).pop();
+  const startW = before || inW[0], endW = inW[inW.length - 1];
+  const fs = (state.fasts || []).filter((f) => days.includes(key(new Date(f.end))));
+  const choresDone = state.chores.reduce((a, c) => a + choreHist(c).filter((d) => days.includes(d)).length, 0);
+  return {
+    days, past: past.length,
+    habitPct: possible ? Math.round((done / possible) * 100) : null, best: best && best[1] ? best : null,
+    mealsDays: noted.length, kcalAvg: noted.length ? Math.round(noted.reduce((a, d) => a + kd[d], 0) / noted.length) : null, inTarget,
+    weightDiff: startW && endW && startW !== endW ? Math.round((endW.kg - startW.kg) * 10) / 10 : null, weightNow: endW?.kg ?? null,
+    fasts: fs.length, fastAvg: fs.length ? fs.reduce((a, f) => a + f.end - f.start, 0) / fs.length : null, fastHit: fs.filter((f) => f.end - f.start >= f.goal * 36e5).length,
+    chores: choresDone,
+  };
+}
+function renderWeek() {
+  const box = $("#week-card"); if (!box) return;
+  const s = weekStats(weekOffset), p = weekStats(weekOffset - 1);
+  const fmtD = (k) => new Date(k + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+  // Évolution par rapport à la semaine d'avant : flèche + écart, en vert quand c'est mieux
+  const delta = (a, b, unit = "", goodUp = true) => {
+    if (a == null || b == null || a === b) return "";
+    const up = a > b, good = up === goodUp, d = Math.abs(Math.round((a - b) * 10) / 10);
+    return `<span class="wk-delta ${good ? "good" : "bad"}">${ic(up ? "trending-up" : "trending-down")}${d.toLocaleString("fr-FR")}${unit}</span>`;
+  };
+  const tile = (icon, color, value, label, sub = "") => `<div class="wk-tile"><span class="wk-ico" style="background:${color}">${ic(icon)}</span>
+    <div class="wk-val">${value}</div><div class="wk-lab">${label}</div>${sub ? `<div class="wk-sub">${sub}</div>` : ""}</div>`;
+  const goal = Number(state.settings.kcalGoal) || 2200;
+  box.innerHTML = `<div class="wk-head"><div><div class="wk-title">Bilan de la semaine</div>
+      <div class="meta">${fmtD(s.days[0])} au ${fmtD(s.days[6])}</div></div>
+      <div class="wk-nav"><button class="btn btn-ghost btn-icon" type="button" data-w="-1" aria-label="Semaine précédente">${ic("chevron-left")}</button>
+      <button class="btn btn-ghost btn-icon" type="button" data-w="1" aria-label="Semaine suivante"${weekOffset >= 0 ? " disabled" : ""}>${ic("chevron-right")}</button></div></div>
+    <div class="wk-grid">
+      ${tile("layout-grid", "#34c759", s.habitPct == null ? "—" : `${s.habitPct} %`, "habitudes faites", delta(s.habitPct, p.habitPct, " pts") || (s.best ? esc(s.best[0]) + " en tête" : ""))}
+      ${tile("utensils", "#ff2d55", s.kcalAvg == null ? "—" : s.kcalAvg.toLocaleString("fr-FR"), "kcal / jour noté", s.mealsDays ? `${s.inTarget}/${s.mealsDays} j dans l'objectif (${goal.toLocaleString("fr-FR")})` : "aucun repas noté")}
+      ${tile("scale", "#007aff", s.weightDiff == null ? (s.weightNow ? `${s.weightNow.toLocaleString("fr-FR")} kg` : "—") : `${s.weightDiff > 0 ? "+" : ""}${s.weightDiff.toLocaleString("fr-FR")} kg`, "poids", s.weightNow ? `${s.weightNow.toLocaleString("fr-FR")} kg en fin de semaine` : "aucune pesée")}
+      ${tile("hourglass", "#ff9500", s.fasts ? String(s.fasts) : "0", `jeûne${s.fasts > 1 ? "s" : ""}`, s.fasts ? `moyenne ${fmtHM(s.fastAvg)} · ${s.fastHit} objectif${s.fastHit > 1 ? "s" : ""}` : "")}
+      ${tile("list-checks", "#30b0c7", String(s.chores), `tâche${s.chores > 1 ? "s" : ""} faite${s.chores > 1 ? "s" : ""}`, delta(s.chores, p.chores))}
+      ${tile("calendar-check", "#af52de", `${s.mealsDays}/${s.past}`, "jours avec repas notés", delta(s.mealsDays, p.mealsDays, " j"))}
+    </div>
+    <button class="btn btn-outline btn-block" id="week-ask" type="button">${ic("sparkles")}Demander l'avis du coach sur cette semaine</button>`;
+  box.querySelectorAll("button[data-w]").forEach((b) => b.addEventListener("click", () => { weekOffset = Math.min(0, weekOffset + Number(b.dataset.w)); renderWeek(); }));
+  $("#week-ask").onclick = () => {
+    if (!state.settings.geminiKey) return toast("Ajoute ta clé Gemini dans Réglages", "key-round");
+    sendCoach(weekOffset === 0 ? "Fais-moi un bilan de ma semaine en cours, avec ce qui va bien et 2 ou 3 choses à améliorer." : "Fais-moi un bilan de ma semaine dernière, avec ce qui va bien et 2 ou 3 choses à améliorer.");
+  };
+  icons();
+}
 
 // ---------- REPAS ----------
 function kcalByDay() {
@@ -1962,8 +2023,21 @@ const TAB_TINT = { habits: "#b8e2d7", food: "#f5ccc2", chores: "#d0d7ee", fast: 
 function updateStatusTint() {
   const t = document.documentElement.dataset.theme, tab = document.documentElement.dataset.tab;
   const compact = document.getElementById("compact-bar")?.classList.contains("show");
-  document.querySelector("meta[name=\"theme-color\"]").content = t === "apple" && !compact && TAB_TINT[tab] ? TAB_TINT[tab] : THEME_BG[t] || THEME_BG.apple;
+  const dark = t === "apple" && document.documentElement.dataset.dark;
+  document.querySelector("meta[name=\"theme-color\"]").content = dark ? "#000000" : t === "apple" && !compact && TAB_TINT[tab] ? TAB_TINT[tab] : THEME_BG[t] || THEME_BG.apple;
 }
+// Apparence : Auto (suit l'iPhone) / Clair / Sombre. Rangée à part comme le style, pour être lue avant l'affichage.
+const darkMQ = matchMedia("(prefers-color-scheme: dark)");
+function applyAppearance(mode) {
+  if (!["auto", "light", "dark"].includes(mode)) mode = "auto";
+  localStorage.setItem("carres-appearance", mode);
+  const dark = mode === "dark" || (mode === "auto" && darkMQ.matches);
+  if (dark) document.documentElement.dataset.dark = "1"; else delete document.documentElement.dataset.dark;
+  document.querySelectorAll("#appearance-seg button").forEach((b) => { b.classList.toggle("on", b.dataset.a === mode); b.setAttribute("aria-pressed", String(b.dataset.a === mode)); });
+  updateStatusTint();
+}
+darkMQ.addEventListener?.("change", () => applyAppearance(localStorage.getItem("carres-appearance") || "auto"));
+document.querySelectorAll("#appearance-seg button").forEach((b) => (b.onclick = () => applyAppearance(b.dataset.a)));
 function applyTheme(t) {
   if (!THEME_BG[t]) t = "apple";
   document.documentElement.dataset.theme = t;
@@ -1973,6 +2047,7 @@ function applyTheme(t) {
 }
 document.querySelectorAll("#theme-seg button").forEach((b) => (b.onclick = () => applyTheme(b.dataset.theme)));
 applyTheme(document.documentElement.dataset.theme);
+applyAppearance(localStorage.getItem("carres-appearance") || "auto");
 
 // Clavier ouvert (saisie dans un champ texte) : on cache la barre d'onglets,
 // sinon iOS la fait remonter au-dessus du clavier, au milieu de l'écran.

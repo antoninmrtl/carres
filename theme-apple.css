@@ -196,3 +196,36 @@ html::after {
 /* Clavier ouvert : barre d'onglets masquée (tous les styles) */
 body.typing nav { opacity: 0 !important; pointer-events: none !important; transform: translate(-50%, 140%) !important; }
 html[data-theme="pro"] body.typing nav { transform: translateY(140%) !important; }
+
+/* =====================================================================
+   Mode sombre (style Apple) : html[data-dark] — couleurs système iOS en sombre
+   ===================================================================== */
+html[data-theme="apple"][data-dark] {
+  color-scheme: dark;
+  --bg: #000; --fg: #fff; --muted: rgba(118,118,128,.24); --muted-fg: #98989f; --blue-text: #409cff; --border: rgba(84,84,88,.65);
+  --empty: rgba(118,118,128,.3); --sys-blue: #0a84ff; --danger: #ff453a;
+}
+html[data-theme="apple"][data-dark] .card, html[data-theme="apple"][data-dark] #analysis, html[data-theme="apple"][data-dark] .sheet-head,
+html[data-theme="apple"][data-dark] #add-habit-btn, html[data-theme="apple"][data-dark] .badge, html[data-theme="apple"][data-dark] .chip,
+html[data-theme="apple"][data-dark] .qty input, html[data-theme="apple"][data-dark] .bubble.ai, html[data-theme="apple"][data-dark] .coach-quick .chip,
+html[data-theme="apple"][data-dark] .coach-form textarea, html[data-theme="apple"][data-dark] .suggest .chip { background: #1c1c1e !important; color: var(--fg); }
+html[data-theme="apple"][data-dark] .hist-stats > div, html[data-theme="apple"][data-dark] .wk-tile,
+html[data-theme="apple"][data-dark] .chips .chip:not(.on), html[data-theme="apple"][data-dark] .icon-pick button:not(.on) { background: #2c2c2e !important; color: var(--fg); }
+html[data-theme="apple"][data-dark] input, html[data-theme="apple"][data-dark] select, html[data-theme="apple"][data-dark] textarea { background-color: #2c2c2e; color: var(--fg); }
+html[data-theme="apple"][data-dark] .seg { background: rgba(118,118,128,.24); }
+html[data-theme="apple"][data-dark] .seg button { color: #fff; }
+html[data-theme="apple"][data-dark] .seg button.on { background: #636366; }
+html[data-theme="apple"][data-dark] nav { background: rgba(30,30,32,.72); box-shadow: inset 0 .5px 0 rgba(255,255,255,.12), 0 0 0 .5px rgba(255,255,255,.08), 0 10px 30px -8px rgba(0,0,0,.6); }
+html[data-theme="apple"][data-dark] nav button { color: #e5e5ea; }
+html[data-theme="apple"][data-dark] nav button.active { background: rgba(118,118,128,.3); }
+html[data-theme="apple"][data-dark] .compact-bar { background: rgba(18,18,18,.9); border-bottom-color: rgba(84,84,88,.5); }
+html[data-theme="apple"][data-dark]::after { background: linear-gradient(rgba(0,0,0,.35), rgba(0,0,0,0)); }
+html[data-theme="apple"][data-dark] .check { border-color: rgba(235,235,245,.5); }
+html[data-theme="apple"][data-dark] .fmark { fill: #1c1c1e; stroke: rgba(235,235,245,.4); }
+html[data-theme="apple"][data-dark] .fst-next, html[data-theme="apple"][data-dark] .fstage.current .fst-h, html[data-theme="apple"][data-dark] .chore-meta.today { color: #ff9f0a; }
+html[data-theme="apple"][data-dark] .chore-meta.late, html[data-theme="apple"][data-dark] .wk-delta.bad { color: #ff6961; }
+html[data-theme="apple"][data-dark] .wk-delta.good { color: #30d158; }
+html[data-theme="apple"][data-dark] .mem-note { color: #98989f; border-top-color: rgba(84,84,88,.6); }
+html[data-theme="apple"][data-dark] .calc-warn { color: #ffb340; background: rgba(255,159,10,.16); }
+html[data-theme="apple"][data-dark] .chore + .chore::before, html[data-theme="apple"][data-dark] .fstage + .fstage::before { background: rgba(84,84,88,.6); }
+html[data-theme="apple"][data-dark] .toast { background: rgba(58,58,60,.95); }
