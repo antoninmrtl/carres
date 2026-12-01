@@ -77,7 +77,7 @@ document.querySelectorAll("nav button").forEach((b) =>
   b.addEventListener("click", () => {
     if (!closeAnalysisIfOpen()) return;
     document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
-    ["habits", "food", "chores", "fast", "settings"].forEach((t) => $(`#tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab));
+    ["habits", "food", "chores", "fast", "coach", "settings"].forEach((t) => $(`#tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab));
     document.documentElement.dataset.tab = b.dataset.tab; // teinte du haut propre à chaque onglet (style Apple)
     window.scrollTo(0, 0);
     render();
@@ -772,6 +772,174 @@ $("#fast-start-ok").onclick = () => {
   const f = fastState(), was = f.start; f.start = t; save();
   $("#fast-start-row").classList.add("hidden"); renderFast();
   toast(was ? "Heure de début modifiée" : `Jeûne lancé depuis ${fmtHM(Date.now() - t)}`, "hourglass");
+};
+
+// ---------- POIDS (Réglages) ----------
+// state.weights = [{ date: "AAAA-MM-JJ", kg }] trié ; la dernière pesée met à jour le poids du calculateur
+const weights = () => (state.weights ||= []);
+function renderWeights() {
+  const ws = weights(), box = $("#weight-box");
+  $("#weight-date").max = today();
+  if (!$("#weight-date").value) $("#weight-date").value = today();
+  if (!ws.length) { box.innerHTML = `<div class="hint">Ajoute ta première pesée : le coach et le calculateur s'en serviront.</div>`; return; }
+  const last = ws[ws.length - 1], first = ws[0];
+  const m30 = ws.filter((w) => dayDiff(w.date, today()) <= 30);
+  const diff = (a, b) => { const d = Math.round((b - a) * 10) / 10; return `${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d).toLocaleString("fr-FR")} kg`; };
+  // Courbe des 90 derniers jours
+  const pts = ws.filter((w) => dayDiff(w.date, today()) <= 90);
+  let svg = "";
+  if (pts.length >= 2) {
+    const W = 300, H = 90, P = 8, x0 = pts[0].date, span = Math.max(1, dayDiff(x0, pts[pts.length - 1].date));
+    const kg = pts.map((p) => p.kg), lo = Math.min(...kg) - 0.5, hi = Math.max(...kg) + 0.5;
+    const xy = pts.map((p) => [P + (dayDiff(x0, p.date) / span) * (W - 2 * P), P + (1 - (p.kg - lo) / (hi - lo)) * (H - 2 * P)]);
+    svg = `<svg class="wchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Courbe du poids sur 90 jours, de ${pts[0].kg} à ${last.kg} kg">
+      <polyline points="${xy.map((p) => p.join(",")).join(" ")}" fill="none" stroke="var(--sys-blue, #007aff)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      ${xy.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="var(--sys-blue, #007aff)"/>`).join("")}</svg>`;
+  }
+  box.innerHTML = `<div class="hist-stats"><div><b>${last.kg.toLocaleString("fr-FR")}</b><span>kg actuel</span></div>
+      <div><b class="sm">${m30.length >= 2 ? diff(m30[0].kg, last.kg) : "—"}</b><span>sur 30 jours</span></div>
+      <div><b class="sm">${ws.length >= 2 ? diff(first.kg, last.kg) : "—"}</b><span>depuis le début</span></div></div>${svg}
+    ${ws.slice(-4).reverse().map((w) => `<div class="list-row"><div class="grow">${w.kg.toLocaleString("fr-FR")} kg</div><span class="meta">${new Date(w.date + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span>
+      <button class="btn btn-ghost btn-icon" type="button" data-d="${w.date}" aria-label="Supprimer la pesée du ${w.date}">${ic("trash-2")}</button></div>`).join("")}`;
+  box.querySelectorAll("button[data-d]").forEach((b) => b.addEventListener("click", () => {
+    const i = ws.findIndex((w) => w.date === b.dataset.d), [w] = ws.splice(i, 1);
+    save(); renderWeights(); toast("Pesée supprimée", "trash-2", () => { ws.splice(i, 0, w); save(); renderWeights(); });
+  }));
+  icons();
+}
+$("#weight-add").onclick = () => {
+  const kg = Math.round(Number(String($("#weight-kg").value).replace(",", ".")) * 10) / 10, date = $("#weight-date").value || today();
+  if (!(kg >= 30 && kg <= 300)) return toast("Poids entre 30 et 300 kg", "circle-alert");
+  if (date > today()) return toast("Pas de pesée dans le futur", "circle-alert");
+  const ws = weights(), old = ws.find((w) => w.date === date);
+  if (old) old.kg = kg; else { ws.push({ date, kg }); ws.sort((a, b) => a.date.localeCompare(b.date)); if (ws.length > 400) ws.shift(); }
+  const p = calcProfile(); if (ws[ws.length - 1].date === date) p.weight = kg; // le calculateur suit la dernière pesée
+  save(); $("#weight-kg").value = ""; renderWeights(); fillCalc();
+  toast(old ? `Pesée du jour remplacée : ${kg} kg` : `Pesée ajoutée : ${kg} kg`, "scale");
+};
+
+// ---------- CE QUE LE COACH SAIT (Réglages) ----------
+const coachState = () => (state.coach ||= { messages: [], memory: [] });
+function renderCoachMemory() {
+  $("#about-me").value = state.settings.aboutMe || "";
+  const mem = coachState().memory, box = $("#coach-memory");
+  box.innerHTML = mem.length ? `<div class="field" style="font-size:13px">Retenu par le coach</div>` + mem.map((m, i) => `<div class="list-row"><div class="grow mem-txt">${esc(m.text)}</div>
+      <button class="btn btn-ghost btn-icon" type="button" data-i="${i}" aria-label="Oublier : ${esc(m.text)}">${ic("x")}</button></div>`).join("")
+    : `<div class="hint">Le coach notera ici ce que tu lui dis d'important (blessure, sport pratiqué, objectif…).</div>`;
+  box.querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => {
+    const i = Number(b.dataset.i), [m] = mem.splice(i, 1);
+    save(); renderCoachMemory(); toast("Oublié", "x", () => { mem.splice(i, 0, m); save(); renderCoachMemory(); });
+  }));
+  icons();
+}
+$("#about-me").addEventListener("change", () => { state.settings.aboutMe = $("#about-me").value.trim().slice(0, 800); save(); toast("Infos enregistrées", "check"); });
+
+// ---------- COACH IA (Gemini) ----------
+// Résumé compact des données : on n'envoie que des chiffres utiles (moins de tokens, moins de données personnelles).
+function coachContext() {
+  const t = today(), p = calcProfile(), kcalDay = kcalByDay(), d14 = [...Array(14)].map((_, i) => plusDays(t, -13 + i));
+  const meals = d14.map((d) => {
+    const ms = state.meals.filter((m) => m.day === d);
+    return ms.length ? `${d.slice(5)}: ${Math.round(kcalDay[d] || 0)} kcal (${ms.map((m) => m.items.map((i) => i.nom.split(/[,(]/)[0].trim()).slice(0, 4).join("+")).join(" / ").slice(0, 160)})` : null;
+  }).filter(Boolean);
+  const habits = allHabits().map((h) => `${h.name}: ${d14.filter((d) => h.done[d]).length}/14 j, série ${streakInfo(h.done).n}`);
+  const fasts = (state.fasts || []).slice(-5).map((f) => `${new Date(f.end).toISOString().slice(5, 10)} ${fmtHM(f.end - f.start)} (obj ${f.goal} h)`);
+  if (state.fast?.start) fasts.push(`en cours depuis ${fmtHM(Date.now() - state.fast.start)}`);
+  const ws = weights().slice(-10).map((w) => `${w.date.slice(5)}: ${w.kg}`);
+  const chores = state.chores.slice(0, 10).map((c) => `${c.name} (${choreHist(c).length} fois)`);
+  return [
+    `Date : ${t}.`,
+    (p.age ? `Profil : ${p.sex === "f" ? "femme" : "homme"}, ${p.age} ans, ${p.height ?? "?"} cm,` : `Profil : calculateur non rempli (sexe, âge, taille inconnus),`) + ` activité x${p.activity}, objectif « ${CALC_GOALS[p.goal]?.label || "?"} », objectif kcal ${state.settings.kcalGoal || 2200}/j${p.bf ? `, ${p.bf} % de gras` : ""}.`,
+    state.settings.aboutMe ? `Ce qu'il dit de lui : ${state.settings.aboutMe}` : "",
+    coachState().memory.length ? `Déjà retenu : ${coachState().memory.map((m) => m.text).join(" ; ")}` : "",
+    `Poids (MM-JJ: kg) : ${ws.join(", ") || "aucune pesée"}.`,
+    `Repas notés sur 14 jours : ${meals.join(" | ") || "aucun"}.`,
+    `Habitudes (sport compris) : ${habits.join(" ; ") || "aucune"}.`,
+    `Jeûnes : ${fasts.join(", ") || "aucun"}.`,
+    chores.length ? `Tâches : ${chores.join(", ")}.` : "",
+  ].filter(Boolean).join("\n");
+}
+const COACH_PROMPT = "Tu es le coach santé de l'utilisateur dans son app « Carrés » : sport, alimentation, poids, habitudes, jeûne. " +
+  "Réponds en français, en le tutoyant, de façon chaleureuse, concrète et courte (8 lignes max, listes à puces si utile). " +
+  "Appuie-toi UNIQUEMENT sur les données fournies ; si une donnée manque, dis-le simplement et propose de la noter dans l'app. " +
+  "Félicite les progrès réels, propose 1 à 3 actions précises. Reste prudent : pas de régime extrême, jamais sous 1 200 kcal (femme) / 1 500 kcal (homme) sans suivi, " +
+  "et conseille un médecin en cas de douleur, blessure ou symptôme. Ne pose pas de diagnostic. " +
+  "Dans « a_retenir », mets seulement les faits durables et nouveaux que l'utilisateur vient de dire sur lui (sport pratiqué, blessure, objectif, préférence, contrainte), formulés en une phrase courte ; sinon liste vide.";
+const COACH_SCHEMA = { type: "OBJECT", properties: { reponse: { type: "STRING" }, a_retenir: { type: "ARRAY", items: { type: "STRING" } } }, required: ["reponse", "a_retenir"] };
+async function askCoach(question) {
+  const fail = (msg) => Object.assign(new Error(msg), { userMessage: msg });
+  const history = coachState().messages.slice(-8).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text.slice(0, 1200) }] }));
+  let lastErr;
+  for (const model of GEMINI_MODELS) {
+    let res;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": state.settings.geminiKey },
+        referrerPolicy: "strict-origin", credentials: "omit", cache: "no-store",
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: COACH_PROMPT + "\n\nDONNÉES DE L'UTILISATEUR :\n" + coachContext() }] },
+          contents: [...history, { role: "user", parts: [{ text: question }] }],
+          generationConfig: { responseMimeType: "application/json", responseSchema: COACH_SCHEMA, temperature: 0.6, maxOutputTokens: 900 },
+        }),
+      });
+    } catch { throw fail("Pas de connexion internet."); }
+    if (res.status === 404) { lastErr = fail("Modèle Gemini indisponible."); continue; }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const m = String(body?.error?.message || "");
+      if ((res.status === 400 && /api key/i.test(m)) || res.status === 401 || res.status === 403) throw fail("Clé Gemini refusée. Vérifie-la dans Réglages.");
+      if (res.status === 429) throw fail("Limite gratuite de Gemini atteinte. Réessaie dans une minute (ou demain).");
+      throw fail("Le coach n'a pas pu répondre. Réessaie.");
+    }
+    const text = (body?.candidates?.[0]?.content?.parts || []).map((x) => x.text || "").join("");
+    let data; try { data = JSON.parse(text); } catch { throw fail("Réponse illisible. Réessaie."); }
+    return {
+      reponse: String(data?.reponse || "").slice(0, 3000).trim() || "Je n'ai pas de réponse pour l'instant.",
+      a_retenir: (Array.isArray(data?.a_retenir) ? data.a_retenir : []).map((x) => String(x).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 160)).filter(Boolean).slice(0, 3),
+    };
+  }
+  throw lastErr;
+}
+// Mise en forme sûre : on échappe tout, puis seulement **gras** et listes
+const coachFmt = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").split("\n").map((l) => /^\s*[-•*]\s+/.test(l) ? `<li>${l.replace(/^\s*[-•*]\s+/, "")}</li>` : l ? `<p>${l}</p>` : "").join("").replace(/(<li>.*?<\/li>)+/g, (m) => `<ul>${m}</ul>`);
+let coachBusy = false;
+function renderCoach() {
+  const c = coachState(), box = $("#coach-msgs");
+  const hasKey = !!state.settings.geminiKey;
+  $("#coach-nokey").classList.toggle("hidden", hasKey);
+  $("#coach-form").classList.toggle("hidden", !hasKey);
+  $("#coach-quick").classList.toggle("hidden", !hasKey || coachBusy);
+  box.innerHTML = !c.messages.length ? `<div class="coach-empty">${ic("sparkles")}<div>Ton coach voit tes repas, tes habitudes (sport compris), tes jeûnes et ton poids. Demande-lui un bilan ou parle-lui de toi : il retient l'essentiel.</div></div>`
+    : c.messages.map((m) => `<div class="bubble ${m.role}">${m.role === "user" ? esc(m.text) : coachFmt(m.text)}${m.saved?.length ? `<div class="mem-note">${ic("bookmark")}Retenu : ${m.saved.map(esc).join(" · ")}</div>` : ""}</div>`).join("")
+      + (coachBusy ? `<div class="bubble ai typing" aria-label="Le coach écrit">${ic("loader-circle", "spin")}Le coach réfléchit…</div>` : "");
+  icons();
+}
+async function sendCoach(text) {
+  text = String(text || "").trim().slice(0, 1000);
+  if (!text || coachBusy) return;
+  const c = coachState();
+  c.messages.push({ role: "user", text, at: Date.now() });
+  coachBusy = true; $("#coach-input").value = ""; save(); renderCoach(); scrollCoach();
+  try {
+    const r = await askCoach(text);
+    const known = new Set(c.memory.map((m) => norm(m.text)));
+    const saved = r.a_retenir.filter((x) => !known.has(norm(x)));
+    for (const x of saved) c.memory.push({ text: x, at: today() });
+    if (c.memory.length > 30) c.memory.splice(0, c.memory.length - 30);
+    c.messages.push({ role: "ai", text: r.reponse, saved, at: Date.now() });
+  } catch (e) {
+    c.messages.push({ role: "ai", text: "Erreur : " + (e.userMessage || "Erreur inattendue."), at: Date.now(), error: true });
+  }
+  if (c.messages.length > 60) c.messages.splice(0, c.messages.length - 60);
+  coachBusy = false; save(); renderCoach(); scrollCoach();
+}
+const scrollCoach = () => requestAnimationFrame(() => $("#coach-msgs").lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" }));
+$("#coach-form").addEventListener("submit", (e) => { e.preventDefault(); sendCoach($("#coach-input").value); });
+$("#coach-quick").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) sendCoach(b.textContent); });
+$("#coach-clear").onclick = () => {
+  const c = coachState(); if (!c.messages.length) return;
+  const old = c.messages; c.messages = []; save(); renderCoach();
+  toast("Conversation effacée (la mémoire reste)", "trash-2", () => { c.messages = old; save(); renderCoach(); });
 };
 
 // ---------- REPAS ----------
@@ -1497,7 +1665,7 @@ function renderSettings() {
   $("#gemini-key").value = state.settings.geminiKey || "";
   renderAiSeg();
   $("#kcal-goal").value = state.settings.kcalGoal || 2200;
-  fillCalc();
+  fillCalc(); renderWeights(); renderCoachMemory();
   const box = $("#habit-admin"); box.innerHTML = state.habits.length ? "" : `<div class="empty">Aucune habitude.</div>`;
   state.habits.forEach((h, i) => {
     const row = document.createElement("div");
@@ -1682,6 +1850,14 @@ $("#import-input").addEventListener("change", async (e) => {
       last: okDate(c.last), due: okDate(c.due), icon: c.icon in CHORE_ICONS ? c.icon : "calendar-check",
       history: (Array.isArray(c.history) ? c.history : []).map(okDate).filter(Boolean).sort().slice(-100), ...(okDate(c.snooze) ? { snooze: okDate(c.snooze) } : {}),
     }));
+    data.weights = (Array.isArray(data.weights) ? data.weights : []).filter((w) => okDate(w?.date) && Number(w.kg) >= 30 && Number(w.kg) <= 300)
+      .map((w) => ({ date: w.date, kg: Math.round(Number(w.kg) * 10) / 10 })).sort((x, y) => x.date.localeCompare(y.date)).slice(-400);
+    const str = (v, n) => String(v ?? "").slice(0, n);
+    data.coach = {
+      messages: (Array.isArray(data.coach?.messages) ? data.coach.messages : []).slice(-60).map((m) => ({ role: m?.role === "user" ? "user" : "ai", text: str(m?.text, 3000), at: Number(m?.at) || 0 })),
+      memory: (Array.isArray(data.coach?.memory) ? data.coach.memory : []).slice(-30).map((m) => ({ text: str(m?.text, 160), at: okDate(m?.at) })).filter((m) => m.text),
+    };
+    if (data.settings) data.settings.aboutMe = str(data.settings.aboutMe, 800);
     const okTs = (t) => (Number.isFinite(t) && t > 1.5e12 && t < Date.now() + 864e5 ? t : null);
     data.fast = { start: okTs(data.fast?.start), goal: FAST_GOALS.includes(data.fast?.goal) ? data.fast.goal : 16 };
     data.fasts = (Array.isArray(data.fasts) ? data.fasts : []).filter((x) => okTs(x?.start) && okTs(x?.end) && x.end > x.start)
@@ -1727,6 +1903,7 @@ function render() {
   if (!$("#tab-food").classList.contains("hidden")) renderFood();
   if (!$("#tab-chores").classList.contains("hidden")) renderChores(); else updateChoresBadge();
   if (!$("#tab-fast").classList.contains("hidden")) renderFast();
+  if (!$("#tab-coach").classList.contains("hidden")) renderCoach();
   if (!$("#tab-settings").classList.contains("hidden")) renderSettings();
 }
 render();

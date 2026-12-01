@@ -181,6 +181,31 @@
 
   .seg.seg4 { grid-template-columns: repeat(4, 1fr); }
   .seg.seg2 { grid-template-columns: repeat(2, 1fr); }
+  /* ---------- Poids / Coach ---------- */
+  .weight-add { display: grid; grid-template-columns: 1fr 1.3fr auto; gap: 8px; align-items: end; }
+  .weight-add .btn { min-height: 44px; }
+  .wchart { width: 100%; height: 90px; display: block; margin: 4px 0 6px; }
+  textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; color: var(--fg); background: rgba(118,118,128,.12); border: 0; border-radius: 12px; padding: 10px 12px; resize: vertical; outline: none; }
+  textarea:focus { box-shadow: 0 0 0 2px var(--sys-blue, #007aff); }
+  .mem-txt { font-size: 15px; }
+  .coach-msgs { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+  .bubble { max-width: 88%; padding: 10px 14px; border-radius: 20px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+  .bubble.user { align-self: flex-end; background: var(--sys-blue, #007aff); color: #fff; border-bottom-right-radius: 6px; white-space: pre-wrap; }
+  .bubble.ai { align-self: flex-start; background: #fff; color: var(--fg); border-bottom-left-radius: 6px; box-shadow: 0 0 0 .5px rgba(0,0,0,.06); }
+  .bubble p { margin: 0 0 6px; } .bubble p:last-child { margin: 0; }
+  .bubble ul { margin: 4px 0 6px; padding-left: 18px; } .bubble li { margin: 2px 0; }
+  .bubble.typing { display: flex; align-items: center; gap: 8px; color: var(--muted-fg); }
+  .mem-note { display: flex; gap: 6px; align-items: flex-start; margin-top: 8px; padding-top: 8px; border-top: .5px solid rgba(60,60,67,.2); font-size: 13px; color: #6c6c70; }
+  .mem-note svg.lucide { width: 14px; height: 14px; flex: none; margin-top: 2px; color: #af52de; }
+  .coach-empty { text-align: center; color: var(--muted-fg); padding: 18px 12px; font-size: 15px; line-height: 1.45; }
+  .coach-empty svg.lucide { width: 32px; height: 32px; color: #af52de; margin-bottom: 6px; }
+  .coach-quick { margin-bottom: 10px; }
+  .coach-quick .chip { background: #fff !important; box-shadow: 0 0 0 .5px rgba(0,0,0,.08); text-align: left; }
+  .coach-form { display: flex; gap: 8px; align-items: flex-end; }
+  .coach-form textarea { resize: none; min-height: 44px; max-height: 140px; background: #fff; }
+  .coach-form .btn-icon { border-radius: 50%; flex: none; }
+  .coach-privacy { margin: 10px 4px 0; line-height: 1.45; }
+  #tab-coach header.page { display: flex; align-items: flex-end; justify-content: space-between; }
   /* ---------- Jeûne ---------- */
   .fast-card { text-align: center; }
   .fast-ring { position: relative; width: 220px; max-width: 100%; aspect-ratio: 1; margin: 4px auto 8px; }
@@ -454,6 +479,24 @@
   <div class="card" id="fast-history"></div>
 </section>
 
+<!-- ============ COACH IA ============ -->
+<section id="tab-coach" class="hidden">
+  <header class="page"><div><div class="eyebrow">Avec Gemini</div><h1>Coach</h1></div>
+    <button class="btn btn-ghost btn-icon" id="coach-clear" type="button" aria-label="Effacer la conversation"><i data-lucide="message-square-x"></i></button></header>
+  <div class="card hidden" id="coach-nokey"><div class="hint" style="margin:0">Ajoute ta clé Gemini dans <b>Réglages → Photo → kcal → Gemini</b> pour parler au coach.</div></div>
+  <div id="coach-msgs" class="coach-msgs" aria-live="polite"></div>
+  <div class="chips coach-quick" id="coach-quick">
+    <button class="chip" type="button">Fais-moi un bilan de ma semaine</button>
+    <button class="chip" type="button">Que penses-tu de mon alimentation ?</button>
+    <button class="chip" type="button">Où en sont mes progrès sportifs ?</button>
+  </div>
+  <form class="coach-form" id="coach-form">
+    <textarea id="coach-input" rows="1" maxlength="1000" placeholder="Écris au coach…" aria-label="Message au coach"></textarea>
+    <button class="btn btn-primary btn-icon" type="submit" aria-label="Envoyer"><i data-lucide="arrow-up"></i></button>
+  </form>
+  <div class="hint coach-privacy">Le coach envoie à Google un résumé chiffré de tes données (pas tes photos). Sur l'offre gratuite, Google peut s'en servir pour améliorer ses modèles. Ce n'est pas un avis médical.</div>
+</section>
+
 <!-- ============ REPAS ============ -->
 <section id="tab-food" class="hidden">
   <header class="page">
@@ -586,6 +629,22 @@
     <div class="hint" id="calc-goal-hint"></div>
     <div class="calc-out" id="calc-out" aria-live="polite"></div>
   </div>
+  <div class="section-title">Mon poids</div>
+  <div class="card">
+    <div class="weight-add">
+      <div><label class="field" for="weight-kg" style="margin-top:0">Poids</label><input id="weight-kg" type="text" inputmode="decimal" autocomplete="off" placeholder="kg"></div>
+      <div><label class="field" for="weight-date" style="margin-top:0">Date</label><input id="weight-date" type="date"></div>
+      <button class="btn btn-primary" id="weight-add" type="button">Ajouter</button>
+    </div>
+    <div id="weight-box" style="margin-top:14px"></div>
+  </div>
+  <div class="section-title">Le coach te connaît</div>
+  <div class="card">
+    <label class="field" for="about-me" style="margin-top:0">Ce que le coach doit savoir sur toi</label>
+    <textarea id="about-me" rows="4" maxlength="800" placeholder="ex. Je fais de la muscu 3 fois par semaine, je veux sécher sans perdre de force, genou fragile, je ne mange pas de porc…"></textarea>
+    <div class="hint">Enregistré quand tu quittes le champ. Envoyé au coach à chaque question.</div>
+    <div id="coach-memory" style="margin-top:10px"></div>
+  </div>
   <div class="section-title">Habitudes</div>
   <div class="card">
     <label class="fav-row" style="margin:0 0 10px"><span class="grow">Habitude automatique « Noter mes repas »<span class="hint" style="display:block;margin:2px 0 0">Se coche toute seule dès qu'un repas est noté.</span></span><input type="checkbox" class="switch" role="switch" id="meal-habit-toggle"></label>
@@ -608,6 +667,7 @@
   <button data-tab="food"><i data-lucide="utensils"></i>Repas</button>
   <button data-tab="chores"><i data-lucide="list-checks"></i>Tâches<span class="nav-badge hidden" id="chores-badge"></span></button>
   <button data-tab="fast"><i data-lucide="hourglass"></i>Jeûne</button>
+  <button data-tab="coach"><i data-lucide="sparkles"></i>Coach</button>
   <button data-tab="settings"><i data-lucide="settings"></i>Réglages</button>
 </nav>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
