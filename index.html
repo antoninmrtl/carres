@@ -181,6 +181,44 @@
 
   .seg.seg4 { grid-template-columns: repeat(4, 1fr); }
   .seg.seg2 { grid-template-columns: repeat(2, 1fr); }
+  /* ---------- Jeûne ---------- */
+  .fast-card { text-align: center; }
+  .fast-ring { position: relative; width: 220px; max-width: 100%; aspect-ratio: 1; margin: 4px auto 8px; }
+  .fast-ring svg { width: 100%; height: 100%; display: block; }
+  .ftrack { fill: none; stroke: rgba(118,118,128,.14); stroke-width: 16; }
+  .fprog { fill: none; stroke: #ff9500; stroke-width: 16; stroke-linecap: round; transition: stroke-dashoffset .6s; }
+  .fprog.done { stroke: #34c759; }
+  .fmark { fill: #fff; stroke: rgba(60,60,67,.35); stroke-width: 2; }
+  .fmark.passed { stroke: #fff; fill: #fff; }
+  .fcenter { position: absolute; inset: 0; display: grid; place-content: center; }
+  .ftime { font-size: 44px; font-weight: 700; letter-spacing: -1.5px; font-variant-numeric: tabular-nums; line-height: 1; }
+  .fsub { font-size: 14px; color: var(--muted-fg); margin-top: 6px; }
+  .fast-status { font-size: 15px; color: var(--muted-fg); margin-bottom: 14px; min-height: 20px; }
+  .fast-goals { justify-content: center; margin-bottom: 14px; }
+  .fast-card .btn-ghost { margin-top: 6px; }
+  .fast-start-row { text-align: left; }
+  .fstage-now { display: flex; gap: 12px; align-items: flex-start; }
+  .fst-ico { width: 40px; height: 40px; border-radius: 11px; background: #ff9500; color: #fff; display: grid; place-items: center; flex: none; }
+  .fst-ico svg.lucide { width: 21px; height: 21px; }
+  .fst-h { font-weight: 600; font-size: 16px; }
+  .fstage-now p, .fstage p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; color: var(--muted-fg); }
+  .fst-next { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 14px; font-weight: 600; color: #c93400; }
+  .fst-next svg.lucide { width: 15px; height: 15px; }
+  .fstage { display: flex; gap: 12px; padding: 12px 0; position: relative; }
+  .fstage + .fstage::before { content: ""; position: absolute; top: 0; left: 44px; right: 0; height: .5px; background: rgba(60,60,67,.2); }
+  .fst-dot { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none; background: rgba(118,118,128,.12); color: var(--muted-fg); }
+  .fst-dot svg.lucide { width: 16px; height: 16px; }
+  .fstage.passed .fst-dot { background: #34c759; color: #fff; }
+  .fstage.current .fst-dot { background: #ff9500; color: #fff; box-shadow: 0 0 0 4px rgba(255,149,0,.2); }
+  .fstage.current .fst-h { color: #c93400; }
+  .fstage:not(.current) p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .fast-src { margin: 8px 4px 0; line-height: 1.45; }
+  .fhist { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-weight: 600; }
+  .fhist .meta { font-weight: 400; font-size: 13px; color: var(--muted-fg); }
+  .fh-ico { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: rgba(118,118,128,.12); color: var(--muted-fg); flex: none; }
+  .fh-ico.hit { background: #34c759; color: #fff; }
+  .fh-ico svg.lucide { width: 15px; height: 15px; }
+  .fhist .btn-icon { color: var(--muted-fg); }
   /* ---------- Tâches ---------- */
   nav button { position: relative; }
   .nav-badge { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 99px;
@@ -389,6 +427,33 @@
   </div>
 </section>
 
+<!-- ============ JEÛNE INTERMITTENT ============ -->
+<section id="tab-fast" class="hidden">
+  <header class="page"><div><div class="eyebrow" id="fast-label"></div><h1>Jeûne</h1></div></header>
+  <div class="card fast-card">
+    <div class="fast-ring" id="fast-ring" role="img"></div>
+    <div class="fast-status" id="fast-status" aria-live="polite"></div>
+    <div class="chips fast-goals" id="fast-goals" role="group" aria-label="Objectif du jeûne"></div>
+    <button class="btn btn-primary btn-block" id="fast-start" type="button"><i data-lucide="play"></i>Commencer le jeûne</button>
+    <button class="btn btn-primary btn-block hidden" id="fast-stop" type="button"><i data-lucide="square"></i>Terminer le jeûne</button>
+    <button class="btn btn-ghost btn-block" id="fast-edit-start" type="button"></button>
+    <div class="fast-start-row hidden" id="fast-start-row">
+      <label class="field" for="fast-start-at">Début du jeûne</label>
+      <input id="fast-start-at" type="datetime-local">
+      <div class="row" style="margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <button class="btn btn-ghost" id="fast-start-cancel" type="button">Annuler</button>
+        <button class="btn btn-primary" id="fast-start-ok" type="button">Valider</button>
+      </div>
+    </div>
+  </div>
+  <div class="card hidden" id="fast-now"></div>
+  <div class="section-title">Ce qui se passe dans ton corps</div>
+  <div class="card" id="fast-stages"></div>
+  <div class="hint fast-src">Repères moyens : ils varient selon ton dernier repas, ton activité et ton métabolisme. Sources : de Cabo &amp; Mattson, NEJM 2019 ; Anton et al., Obesity 2018 ; Cahill, Annu Rev Nutr 2006. Déconseillé sans avis médical en cas de grossesse, d'allaitement, de diabète traité, de troubles alimentaires ou avant 18 ans.</div>
+  <div class="section-title">Historique</div>
+  <div class="card" id="fast-history"></div>
+</section>
+
 <!-- ============ REPAS ============ -->
 <section id="tab-food" class="hidden">
   <header class="page">
@@ -542,6 +607,7 @@
   <button data-tab="habits" class="active"><i data-lucide="layout-grid"></i>Habitudes</button>
   <button data-tab="food"><i data-lucide="utensils"></i>Repas</button>
   <button data-tab="chores"><i data-lucide="list-checks"></i>Tâches<span class="nav-badge hidden" id="chores-badge"></span></button>
+  <button data-tab="fast"><i data-lucide="hourglass"></i>Jeûne</button>
   <button data-tab="settings"><i data-lucide="settings"></i>Réglages</button>
 </nav>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

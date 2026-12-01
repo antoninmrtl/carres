@@ -77,7 +77,7 @@ document.querySelectorAll("nav button").forEach((b) =>
   b.addEventListener("click", () => {
     if (!closeAnalysisIfOpen()) return;
     document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
-    ["habits", "food", "chores", "settings"].forEach((t) => $(`#tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab));
+    ["habits", "food", "chores", "fast", "settings"].forEach((t) => $(`#tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab));
     document.documentElement.dataset.tab = b.dataset.tab; // teinte du haut propre à chaque onglet (style Apple)
     window.scrollTo(0, 0);
     render();
@@ -668,6 +668,110 @@ $("#chore-delete").onclick = () => {
   const [c] = state.chores.splice(idx, 1);
   archiveChore(c); save(); closeChoreForm(); renderChores();
   toast(`« ${c.name} » supprimée`, "trash-2", () => { state.chores.splice(idx, 0, c); unarchiveChore(c); save(); renderChores(); });
+};
+
+// ---------- JEÛNE INTERMITTENT ----------
+// Repères moyens (varient selon le dernier repas, l'activité, la personne). Sources :
+// de Cabo & Mattson, NEJM 2019 ; Anton et al., Obesity 2018 (« metabolic switch » 12-36 h) ; Cahill, Annu Rev Nutr 2006.
+const FAST_STAGES = [
+  { h: 0, icon: "utensils", t: "Digestion", d: "Ton corps digère le dernier repas et utilise surtout son sucre. L'insuline est haute : le surplus part en réserve (glycogène, graisse)." },
+  { h: 4, icon: "activity", t: "Fin de digestion", d: "L'insuline redescend. Le foie puise dans ses réserves de sucre (glycogène) pour garder ta glycémie stable." },
+  { h: 8, icon: "flame", t: "Les graisses s'y mettent", d: "Le glycogène du foie diminue. Le corps libère de plus en plus de graisses pour produire de l'énergie, en plus du sucre." },
+  { h: 12, icon: "refresh-cw", t: "Bascule métabolique", d: "Les réserves de sucre du foie sont bien entamées : la graisse devient un carburant majeur et le foie commence à fabriquer des corps cétoniques. Selon ton activité, cette bascule arrive entre 12 et 36 h." },
+  { h: 16, icon: "zap", t: "Cétose légère", d: "Les corps cétoniques montent et nourrissent en partie le cerveau et les muscles. La faim vient par vagues : une vague passe souvent en 15 à 20 min, un verre d'eau aide." },
+  { h: 24, icon: "battery-charging", t: "Graisses en premier", d: "Le glycogène du foie est presque épuisé : l'énergie vient surtout des graisses, et le foie fabrique le sucre nécessaire à partir du glycérol et d'acides aminés. L'hormone de croissance augmente, ce qui aide à préserver les muscles." },
+  { h: 48, icon: "shield-alert", t: "Jeûne prolongé", d: "Cétose plus marquée. L'autophagie (recyclage des cellules) est surtout démontrée chez l'animal : chez l'humain, on ne sait pas encore dire à partir de quand elle augmente vraiment. Au-delà de 24 h, demande l'avis d'un médecin." },
+];
+const FAST_GOALS = [12, 14, 16, 18, 20, 24];
+const fastState = () => (state.fast ||= { start: null, goal: 16 });
+const fmtDur = (ms) => { const m = Math.max(0, Math.floor(ms / 60000)); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`; };
+const fmtHM = (ms) => { const m = Math.max(0, Math.round(ms / 60000)), h = Math.floor(m / 60); return h ? `${h} h${m % 60 ? ` ${String(m % 60).padStart(2, "0")}` : ""}` : `${m} min`; };
+const stageAt = (hours) => [...FAST_STAGES].reverse().find((s) => hours >= s.h);
+let fastTimer = null;
+function renderFast() {
+  const f = fastState(), now = Date.now(), on = !!f.start;
+  const el = on ? now - f.start : 0, hours = el / 36e5, goalMs = f.goal * 36e5;
+  const st = stageAt(hours), next = FAST_STAGES.find((s) => s.h > hours);
+  $("#fast-label").textContent = on ? `Commencé ${new Date(f.start).toLocaleString("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" })}` : "Pas de jeûne en cours";
+  // Anneau : progression vers l'objectif + repères des étapes
+  const R = 96, C = 2 * Math.PI * R, p = on ? Math.min(1, el / goalMs) : 0;
+  const marks = FAST_STAGES.filter((s) => s.h > 0 && s.h < f.goal).map((s) => {
+    const a = (s.h / f.goal) * 2 * Math.PI - Math.PI / 2;
+    return `<circle cx="${110 + R * Math.cos(a)}" cy="${110 + R * Math.sin(a)}" r="4.5" class="fmark${hours >= s.h ? " passed" : ""}"><title>${s.h} h · ${s.t}</title></circle>`;
+  }).join("");
+  const done = on && el >= goalMs;
+  $("#fast-ring").innerHTML = `<svg viewBox="0 0 220 220" aria-hidden="true">
+      <circle cx="110" cy="110" r="${R}" class="ftrack"/>
+      <circle cx="110" cy="110" r="${R}" class="fprog${done ? " done" : ""}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - p)}" transform="rotate(-90 110 110)"/>${marks}</svg>
+    <div class="fcenter"><div class="ftime">${fmtDur(el)}</div><div class="fsub">${on ? (done ? `Objectif ${f.goal} h atteint` : `sur ${f.goal} h`) : `objectif ${f.goal} h`}</div></div>`;
+  $("#fast-ring").setAttribute("aria-label", on ? `Jeûne : ${fmtHM(el)} sur ${f.goal} heures` : "Pas de jeûne en cours");
+  $("#fast-status").textContent = !on ? "Démarre quand tu finis ton dernier repas." : done ? `Bravo ! ${fmtHM(el - goalMs)} de plus que ton objectif.` : `Encore ${fmtHM(goalMs - el)} avant ton objectif.`;
+  // Objectif (puces)
+  $("#fast-goals").innerHTML = FAST_GOALS.map((g) => `<button class="chip${g === f.goal ? " on" : ""}" type="button" data-g="${g}" aria-pressed="${g === f.goal}">${g} h</button>`).join("");
+  $("#fast-start").classList.toggle("hidden", on);
+  $("#fast-stop").classList.toggle("hidden", !on);
+  $("#fast-edit-start").textContent = on ? "Modifier l'heure de début" : "J'ai commencé plus tôt";
+  // Étape actuelle
+  $("#fast-now").innerHTML = on ? `<div class="fstage-now"><span class="fst-ico">${ic(st.icon)}</span><div><div class="fst-h">Maintenant · ${st.t}</div>
+      <p>${st.d}</p>${next ? `<div class="fst-next">${ic("arrow-right")}${next.t} dans ${fmtHM(next.h * 36e5 - el)}</div>` : ""}</div></div>` : "";
+  $("#fast-now").classList.toggle("hidden", !on);
+  // Toutes les étapes
+  $("#fast-stages").innerHTML = FAST_STAGES.map((s) => {
+    const state_ = !on ? "" : s === st ? " current" : hours >= s.h ? " passed" : "";
+    return `<div class="fstage${state_}"><span class="fst-dot">${state_ === " passed" ? ic("check") : ic(s.icon)}</span>
+      <div class="grow"><div class="fst-h">${s.h === 0 ? "0 à 4 h" : s === FAST_STAGES.at(-1) ? `${s.h} h et +` : `${s.h} h`} · ${s.t}</div><p>${s.d}</p></div></div>`;
+  }).join("");
+  // Historique
+  const list = (state.fasts || []).slice(-60);
+  const box = $("#fast-history");
+  if (!list.length) box.innerHTML = `<div class="empty">Tes jeûnes terminés apparaîtront ici.</div>`;
+  else {
+    const durs = list.map((x) => x.end - x.start), ok = list.filter((x) => x.end - x.start >= x.goal * 36e5).length;
+    const avg = durs.reduce((a, b) => a + b, 0) / durs.length, best = Math.max(...durs);
+    box.innerHTML = `<div class="hist-stats"><div><b>${list.length}</b><span>jeûnes</span></div><div><b class="sm">${fmtHM(avg)}</b><span>en moyenne</span></div><div><b class="sm">${fmtHM(best)}</b><span>record</span></div></div>
+      <div class="hint" style="margin:-4px 0 10px">Objectif atteint ${ok} fois sur ${list.length}.</div>` +
+      list.slice(-7).reverse().map((x, i) => {
+        const d = x.end - x.start, hit = d >= x.goal * 36e5;
+        return `<div class="fhist"><span class="fh-ico${hit ? " hit" : ""}">${ic(hit ? "check" : "minus")}</span>
+          <div class="grow"><div>${fmtHM(d)}</div><div class="meta">${new Date(x.end).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })} · objectif ${x.goal} h</div></div>
+          <button class="btn btn-ghost btn-icon" type="button" data-i="${list.length - 1 - i}" aria-label="Supprimer ce jeûne">${ic("trash-2")}</button></div>`;
+      }).join("");
+    box.querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => {
+      const all = state.fasts, idx = all.length - list.length + Number(b.dataset.i), [x] = all.splice(idx, 1);
+      save(); renderFast(); toast("Jeûne supprimé", "trash-2", () => { all.splice(idx, 0, x); save(); renderFast(); });
+    }));
+  }
+  icons();
+  clearInterval(fastTimer);
+  if (on) fastTimer = setInterval(() => { if (!$("#tab-fast").classList.contains("hidden") && !document.hidden) renderFast(); }, 30000);
+}
+$("#fast-goals").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; fastState().goal = Number(b.dataset.g); save(); renderFast(); });
+$("#fast-start").onclick = () => { const f = fastState(); f.start = Date.now(); save(); renderFast(); toast(`Jeûne lancé · objectif ${f.goal} h`, "hourglass"); };
+$("#fast-stop").onclick = () => {
+  const f = fastState(); if (!f.start) return;
+  const entry = { start: f.start, end: Date.now(), goal: f.goal };
+  (state.fasts ||= []).push(entry); if (state.fasts.length > 200) state.fasts.shift();
+  f.start = null; save(); renderFast();
+  const hit = entry.end - entry.start >= entry.goal * 36e5;
+  if (hit) window.confetti?.({ particleCount: 60, spread: 70, origin: { y: 0.6 }, colors: ["#ff9500", "#ffcc00", "#34c759"], disableForReducedMotion: true });
+  toast(`Jeûne terminé · ${fmtHM(entry.end - entry.start)}${hit ? " · objectif atteint" : ""}`, hit ? "trophy" : "check", () => {
+    state.fasts.pop(); f.start = entry.start; save(); renderFast();
+  });
+};
+// Début oublié : on choisit l'heure (jamais dans le futur, 7 jours max)
+$("#fast-edit-start").onclick = () => {
+  const f = fastState(), inp = $("#fast-start-at");
+  const d = new Date(f.start || Date.now() - 36e5); d.setSeconds(0, 0);
+  inp.value = new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+  $("#fast-start-row").classList.remove("hidden"); inp.focus();
+};
+$("#fast-start-cancel").onclick = () => $("#fast-start-row").classList.add("hidden");
+$("#fast-start-ok").onclick = () => {
+  const t = new Date($("#fast-start-at").value).getTime();
+  if (!Number.isFinite(t) || t > Date.now() || t < Date.now() - 7 * 864e5) return toast("Choisis une heure passée (7 jours max)", "circle-alert");
+  const f = fastState(), was = f.start; f.start = t; save();
+  $("#fast-start-row").classList.add("hidden"); renderFast();
+  toast(was ? "Heure de début modifiée" : `Jeûne lancé depuis ${fmtHM(Date.now() - t)}`, "hourglass");
 };
 
 // ---------- REPAS ----------
@@ -1578,6 +1682,10 @@ $("#import-input").addEventListener("change", async (e) => {
       last: okDate(c.last), due: okDate(c.due), icon: c.icon in CHORE_ICONS ? c.icon : "calendar-check",
       history: (Array.isArray(c.history) ? c.history : []).map(okDate).filter(Boolean).sort().slice(-100), ...(okDate(c.snooze) ? { snooze: okDate(c.snooze) } : {}),
     }));
+    const okTs = (t) => (Number.isFinite(t) && t > 1.5e12 && t < Date.now() + 864e5 ? t : null);
+    data.fast = { start: okTs(data.fast?.start), goal: FAST_GOALS.includes(data.fast?.goal) ? data.fast.goal : 16 };
+    data.fasts = (Array.isArray(data.fasts) ? data.fasts : []).filter((x) => okTs(x?.start) && okTs(x?.end) && x.end > x.start)
+      .slice(-200).map((x) => ({ start: x.start, end: x.end, goal: FAST_GOALS.includes(x.goal) ? x.goal : 16 }));
     data.choreArchive = (Array.isArray(data.choreArchive) ? data.choreArchive : []).filter((a) => a && typeof a.name === "string").slice(0, 12).map((a) => ({
       name: a.name.slice(0, 40), every: Math.min(365, Math.max(0, Math.round(Number(a.every) || 0))), icon: a.icon in CHORE_ICONS ? a.icon : "calendar-check", at: okDate(a.at),
     }));
@@ -1618,6 +1726,7 @@ function render() {
   if (!$("#tab-habits").classList.contains("hidden")) renderHabits();
   if (!$("#tab-food").classList.contains("hidden")) renderFood();
   if (!$("#tab-chores").classList.contains("hidden")) renderChores(); else updateChoresBadge();
+  if (!$("#tab-fast").classList.contains("hidden")) renderFast();
   if (!$("#tab-settings").classList.contains("hidden")) renderSettings();
 }
 render();

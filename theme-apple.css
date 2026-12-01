@@ -18,6 +18,7 @@ html[data-theme="apple"] {
 }
 html[data-theme="apple"][data-tab="food"] { --wash-a: rgba(255,45,85,.26); --wash-b: rgba(255,149,0,.26); }
 html[data-theme="apple"][data-tab="chores"] { --wash-a: rgba(48,176,199,.28); --wash-b: rgba(175,82,222,.22); }
+html[data-theme="apple"][data-tab="fast"] { --wash-a: rgba(255,204,0,.26); --wash-b: rgba(255,149,0,.22); }
 html[data-theme="apple"][data-tab="settings"] { --wash-a: rgba(88,86,214,.24); --wash-b: rgba(0,122,255,.22); }
 
 html[data-theme="apple"] body { background: transparent; font-size: 17px; letter-spacing: -.2px; }
