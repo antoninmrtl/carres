@@ -184,3 +184,11 @@ html[data-theme="apple"] #manual-btn { width: 52px !important; height: 52px; }
 html[data-theme="apple"] .sheet-head { top: -26px; background: #fff; margin: -26px -18px 12px; padding: 30px 10px 6px; }
 /* Légende et repère du carré « au-dessus » en orange */
 html[data-theme="apple"] .legend { font-size: 12px; }
+
+/* Barre d'état (heure, batterie, encoche) : bande floutée permanente pour que le contenu
+   ne passe jamais « à nu » dessous en faisant défiler (iPhone à encoche / Dynamic Island) */
+html:not([data-theme="glass"]) body::after {
+  content: ""; position: fixed; left: 0; right: 0; top: 0; height: env(safe-area-inset-top); z-index: 6; pointer-events: none;
+  background: rgba(242,242,247,.78); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
+}
+html[data-theme="pro"] body::after { background: rgba(255,255,255,.85); }
