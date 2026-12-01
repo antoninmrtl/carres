@@ -189,8 +189,8 @@ html[data-theme="apple"] .legend { font-size: 12px; }
 /* Barre d'état translucide (iPhone, app installée) : le dégradé monte jusqu'en haut ; iOS écrit alors
    l'heure et la batterie en blanc, donc un léger voile sombre dans cette seule zone garde le tout lisible. */
 html::after {
-  content: ""; position: fixed; left: 0; right: 0; top: 0; height: calc(env(safe-area-inset-top) * 1.6); z-index: 7; pointer-events: none;
-  background: linear-gradient(rgba(0,0,0,.24), rgba(0,0,0,.14) 50%, rgba(0,0,0,0)); /* s estompe : pas de trait net */
+  content: ""; position: fixed; left: 0; right: 0; top: 0; height: env(safe-area-inset-top); z-index: 7; pointer-events: none;
+  background: linear-gradient(rgba(255,255,255,.35), rgba(255,255,255,0)); /* iOS écrit l heure en noir : simple fondu clair, très léger */
 }
 
 /* Clavier ouvert : barre d'onglets masquée (tous les styles) */
