@@ -1217,7 +1217,6 @@ $("#photo-input").addEventListener("change", async (e) => {
     $("#meal-title").value = draft.title;
     for (const a of res.aliments) draft.items.push({ nom: a.quantite ? `${a.nom} (${a.quantite})` : a.nom, kcal: a.kcal, g: parseGrams(a.quantite) });
     renderItems();
-    refreshSheetScroll();
   } catch (err) {
     console.error(err);
     setStatus(`<div class="err">${ic("circle-alert")}<span>${esc(err.userMessage || "L'analyse a échoué. Vérifie ta connexion ou ta clé.")}</span></div>`);
@@ -1268,21 +1267,26 @@ function closeAnalysisIfOpen() {
 function closeAnalysis(ask = true) {
   if (ask && draftChanged() && !confirm(draft.editId ? "Abandonner les modifications ?" : "Abandonner ce repas ? Les aliments ajoutés seront perdus.")) return;
   $("#analysis").classList.add("hidden"); $("#sheet-dim").classList.remove("show");
+  const wasOpen = document.body.classList.contains("sheet-open");
   document.body.classList.remove("sheet-open");
+  if (wasOpen && isAppleTheme()) window.scrollTo(0, sheetBackY); // retour là où on était dans l'onglet
   draft = null; offAbort?.abort();
 }
 $("#sheet-dim").onclick = () => closeAnalysis();
+const isAppleTheme = () => document.documentElement.dataset.theme === "apple";
+let sheetBackY = 0;
 function openAnalysis(src, title) {
   $("#sheet-title").textContent = title;
+  if (!document.body.classList.contains("sheet-open")) sheetBackY = window.scrollY;
   $("#analysis").classList.remove("hidden");
-  $("#sheet-dim").classList.add("show");
+  if (!isAppleTheme()) $("#sheet-dim").classList.add("show"); // style Apple : la feuille prend toute la page
   document.body.classList.add("sheet-open");
   $("#analysis-body").classList.add("hidden");
   $("#sheet-foot").classList.add("hidden");
   const p = $("#preview");
   if (src) { p.src = src; p.classList.remove("hidden"); } else p.classList.add("hidden");
-  $("#sheet-scroll").scrollTop = 0;
-  if (document.documentElement.dataset.theme !== "apple") $("#analysis").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (isAppleTheme()) window.scrollTo(0, 0);
+  else $("#analysis").scrollIntoView({ behavior: "smooth", block: "start" });
   loadFoods(); // charge la table Ciqual en arrière-plan
 }
 function setStatus(html) { $("#analysis-status").innerHTML = html; icons(); }
@@ -1298,13 +1302,6 @@ function showDraft(d) {
   renderResults();
   $("#analysis-body").classList.remove("hidden");
   $("#sheet-foot").classList.remove("hidden");
-  refreshSheetScroll();
-}
-// iPhone (Safari) : une feuille fixe dont le contenu grandit pendant qu'elle est ouverte peut
-// rester bloquée sans défilement. Couper puis remettre le défilement force iOS à le recalculer.
-function refreshSheetScroll() {
-  const a = $("#sheet-scroll"), top = a.scrollTop;
-  a.style.overflowY = "hidden"; void a.offsetHeight; a.style.overflowY = ""; a.scrollTop = top;
 }
 
 // ---------- Base d'aliments (Ciqual) + produits (Open Food Facts) ----------
@@ -1794,6 +1791,7 @@ async function estimateGemini(base64Jpeg) {
 // ---------- RÉGLAGES ----------
 $("#meal-habit-toggle").addEventListener("change", (e) => { state.settings.mealHabit = e.target.checked; save(); });
 function renderSettings() {
+  caches?.keys().then((ks) => { const v = ks.find((k) => k.startsWith("carres-")); $("#app-version").textContent = v ? `Version ${v.replace("carres-", "")}` : ""; }).catch(() => {});
   $("#meal-habit-toggle").checked = mealHabitOn();
   $("#api-key").value = state.settings.apiKey || "";
   $("#gemini-key").value = state.settings.geminiKey || "";

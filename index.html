@@ -412,7 +412,6 @@
   :focus-visible { outline: 2px solid #0066cc; outline-offset: 2px; }
   #analysis, .sheet-scroll { scrollbar-width: none; overscroll-behavior: contain; }
   #analysis::-webkit-scrollbar, .sheet-scroll::-webkit-scrollbar { display: none; }
-  body.sheet-open { overflow: hidden; }
   .sheet-foot { margin-top: 12px; }
   .sheet-head { position: sticky; top: -16px; z-index: 2; background: var(--bg); padding: 6px 0 4px; }
   .field-err { color: var(--danger); font-size: 13px; margin-top: 6px; }
@@ -718,6 +717,7 @@
     </div>
     <div class="hint">Le fichier s'appelle toujours « carres-sauvegarde.json » : enregistre-le au même endroit dans Fichiers et choisis « Remplacer » pour ne garder que la dernière sauvegarde.</div>
   </div>
+  <div class="hint" id="app-version" style="text-align:center;margin-top:16px"></div>
 </section>
 
 <div class="compact-bar" id="compact-bar"></div>
