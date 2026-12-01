@@ -1281,7 +1281,7 @@ function openAnalysis(src, title) {
   $("#sheet-foot").classList.add("hidden");
   const p = $("#preview");
   if (src) { p.src = src; p.classList.remove("hidden"); } else p.classList.add("hidden");
-  $("#analysis").scrollTop = 0;
+  $("#sheet-scroll").scrollTop = 0;
   if (document.documentElement.dataset.theme !== "apple") $("#analysis").scrollIntoView({ behavior: "smooth", block: "start" });
   loadFoods(); // charge la table Ciqual en arrière-plan
 }
@@ -1303,7 +1303,7 @@ function showDraft(d) {
 // iPhone (Safari) : une feuille fixe dont le contenu grandit pendant qu'elle est ouverte peut
 // rester bloquée sans défilement. Couper puis remettre le défilement force iOS à le recalculer.
 function refreshSheetScroll() {
-  const a = $("#analysis"), top = a.scrollTop;
+  const a = $("#sheet-scroll"), top = a.scrollTop;
   a.style.overflowY = "hidden"; void a.offsetHeight; a.style.overflowY = ""; a.scrollTop = top;
 }
 

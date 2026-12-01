@@ -410,8 +410,8 @@
   .toast > svg, .toast .undo { flex: none; }
   .toast .undo { background: none; border: 0; color: #5ac8fa; font-weight: 700; font-size: 14px; line-height: 1; font-family: inherit; min-height: 44px; margin: -12px -10px -12px 0; padding: 0 12px; cursor: pointer; }
   :focus-visible { outline: 2px solid #0066cc; outline-offset: 2px; }
-  #analysis { scrollbar-width: none; overscroll-behavior: contain; }
-  #analysis::-webkit-scrollbar { display: none; }
+  #analysis, .sheet-scroll { scrollbar-width: none; overscroll-behavior: contain; }
+  #analysis::-webkit-scrollbar, .sheet-scroll::-webkit-scrollbar { display: none; }
   body.sheet-open { overflow: hidden; }
   .sheet-foot { margin-top: 12px; }
   .sheet-head { position: sticky; top: -16px; z-index: 2; background: var(--bg); padding: 6px 0 4px; }
@@ -572,6 +572,7 @@
       <div class="sheet-title" id="sheet-title">Nouveau repas</div>
       <button class="btn btn-ghost btn-sm strong" id="analysis-save">Enregistrer</button>
     </div>
+    <div class="sheet-scroll" id="sheet-scroll">
     <img id="preview" class="preview hidden" alt="">
     <div id="analysis-status"></div>
     <div id="analysis-body" class="hidden">
@@ -593,6 +594,7 @@
       <div class="total-row"><span class="meta">Total</span><div class="kcal"><span id="analysis-total">0</span> kcal</div></div>
       <button class="btn btn-ghost btn-block hidden" id="delete-meal" style="color:var(--danger);margin-top:8px">Supprimer ce repas</button>
       <div class="hint source">Aliments : table Ciqual 2025 (Anses, licence Etalab 2.0). Produits de marque : Open Food Facts (licence ODbL).</div>
+    </div>
     </div>
     <div class="sheet-foot hidden" id="sheet-foot">
       <button class="btn btn-primary btn-block" id="analysis-save2" type="button"><i data-lucide="check"></i>Enregistrer · <span id="save-total">0</span> kcal</button>
